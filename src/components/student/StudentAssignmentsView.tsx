@@ -361,7 +361,7 @@ export function StudentAssignmentsView({
                 <div className="space-y-4">
                   <div>
                     <label className="block text-xs font-medium text-slate-700 mb-1.5">
-                      Upload Deliverable (.xlsx, .xls, .csv, .sql, .ipynb, .pdf, .pbix — Max 15MB)
+                      Upload Deliverable (.xlsx, .xls, .csv, .sql, .py, .ipynb, .pdf, .pbix, .twb, .twbx — Max 15MB)
                     </label>
                     <label className="flex items-center justify-center gap-2 p-5 border border-dashed border-slate-300 hover:border-blue-500 rounded-lg bg-slate-50 cursor-pointer transition-colors">
                       <FileUp className="w-5 h-5 text-blue-600" />
@@ -370,7 +370,7 @@ export function StudentAssignmentsView({
                       </span>
                       <input
                         type="file"
-                        accept=".xlsx,.xls,.csv,.sql,.ipynb,.pdf,.pbix,.json,.txt"
+                        accept=".xlsx,.xls,.csv,.sql,.py,.ipynb,.pdf,.pbix,.twb,.twbx,.json,.txt"
                         className="hidden"
                         onChange={(e) => setSelectedFile(e.target.files?.[0] || null)}
                       />

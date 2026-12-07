@@ -3,6 +3,8 @@ import {
   AlertTriangle,
   Bold,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Download,
   Eraser,
   FileSpreadsheet,
@@ -11,13 +13,16 @@ import {
   Plus,
   RotateCcw,
   Sparkles,
+  Terminal,
   Trash2,
 } from 'lucide-react';
 import {
   WorkbookData,
   colLetterToIndex,
+  evaluateSingleFormula,
   evaluateWorkbook,
   indexToColLetter,
+  parseCellAddress,
 } from '../lib/excelFormulaEngine';
 
 export interface ExcelPreset {
@@ -185,6 +190,109 @@ export function cloneWorkbookData(wb: WorkbookData): WorkbookData {
   };
 }
 
+interface FormulaRunnerLineResult {
+  lineNumber: number;
+  target: string;
+  formula: string;
+  result: string;
+  isError: boolean;
+  trace?: string;
+}
+
+function buildDefaultRunnerScript(
+  presets: ExcelPreset[],
+  wb: WorkbookData,
+  selectedCell: string
+): string {
+  const lines: string[] = [
+    `# Write Excel formulas (=SUM(...), =VLOOKUP(...)) or cell assignments (D6 = =SUM(D2:D5))`,
+  ];
+  if (presets.length > 0) {
+    presets.slice(0, 3).forEach((p) => {
+      const prefix = p.targetSheet ? `${p.targetSheet}!${p.targetCell}` : p.targetCell;
+      lines.push(`${prefix} = ${p.formula}`);
+    });
+  } else {
+    const raw = wb.sheets[wb.activeSheet]?.cells[selectedCell] || '=SUM(D2:D5)';
+    lines.push(`${selectedCell} = ${raw.startsWith('=') ? raw : '=SUM(D2:D5)'}`);
+  }
+  return lines.join('\n');
+}
+
+function executeFormulaScript(
+  script: string,
+  baseWorkbook: WorkbookData
+): {
+  results: FormulaRunnerLineResult[];
+  updatedWorkbook: WorkbookData;
+  appliedTargets: { sheet: string; cell: string; formula: string }[];
+} {
+  const working = cloneWorkbookData(baseWorkbook);
+  const results: FormulaRunnerLineResult[] = [];
+  const appliedTargets: { sheet: string; cell: string; formula: string }[] = [];
+  const rawLines = script.split('\n');
+
+  rawLines.forEach((rawLine, idx) => {
+    const trimmed = rawLine.trim();
+    if (!trimmed || trimmed.startsWith('#') || trimmed.startsWith('//')) {
+      return;
+    }
+
+    // Match cell assignment: e.g. "D6 = =SUM(D2:D5)" or "Sales!D6 = =SUM(D2:D5)"
+    const assignMatch = trimmed.match(/^([A-Za-z0-9_'\s!]+?\$?[A-Za-z]{1,3}\$?\d+)\s*=\s*(.+)$/);
+    if (assignMatch && !trimmed.startsWith('=')) {
+      const addrParsed = parseCellAddress(assignMatch[1].trim());
+      const rhs = assignMatch[2].trim();
+      if (addrParsed) {
+        const targetSheet =
+          addrParsed.sheet && working.sheets[addrParsed.sheet]
+            ? addrParsed.sheet
+            : working.activeSheet;
+        const targetCell = `${addrParsed.col}${addrParsed.row}`;
+        const sheetObj = working.sheets[targetSheet];
+        if (sheetObj) {
+          // Ensure sheet expands if user targets a row/col just beyond current bounds
+          while (sheetObj.rowCount < addrParsed.row && sheetObj.rowCount < 50) {
+            sheetObj.rowCount += 1;
+          }
+          const neededColIdx = colLetterToIndex(addrParsed.col);
+          while (sheetObj.columns.length <= neededColIdx && sheetObj.columns.length < 26) {
+            sheetObj.columns.push(indexToColLetter(sheetObj.columns.length));
+          }
+          sheetObj.cells[targetCell] = rhs;
+          appliedTargets.push({ sheet: targetSheet, cell: targetCell, formula: rhs });
+
+          const { computed } = evaluateWorkbook(working);
+          const cellEval = computed[targetSheet]?.[targetCell];
+          results.push({
+            lineNumber: idx + 1,
+            target: `${targetSheet}!${targetCell}`,
+            formula: rhs,
+            result: cellEval ? (cellEval.display === '' ? '(empty)' : cellEval.display) : rhs,
+            isError: Boolean(cellEval?.isError),
+            trace: cellEval?.trace,
+          });
+          return;
+        }
+      }
+    }
+
+    // Standalone formula or expression (auto-prepend '=' if missing)
+    const formulaStr = trimmed.startsWith('=') ? trimmed : `=${trimmed}`;
+    const evalRes = evaluateSingleFormula(formulaStr, working.activeSheet, working);
+    results.push({
+      lineNumber: idx + 1,
+      target: `${working.activeSheet} (Eval)`,
+      formula: formulaStr,
+      result: evalRes.display === '' ? '(empty)' : evalRes.display,
+      isError: evalRes.isError,
+      trace: evalRes.trace,
+    });
+  });
+
+  return { results, updatedWorkbook: working, appliedTargets };
+}
+
 export function ExcelSimulator({
   id = 'excel-simulator',
   title = 'Excel Simulator',
@@ -214,6 +322,13 @@ export function ExcelSimulator({
   const [inlineCellValue, setInlineCellValue] = useState<string>('');
   const [activeHint, setActiveHint] = useState<string>('');
   const [cellFormats, setCellFormats] = useState<Record<string, Record<string, CellFormat>>>({});
+  const [showCodeRunner, setShowCodeRunner] = useState<boolean>(true);
+  const [runnerScript, setRunnerScript] = useState<string>(() =>
+    buildDefaultRunnerScript(presets, initialWorkbook, initialCell)
+  );
+  const [runnerResults, setRunnerResults] = useState<FormulaRunnerLineResult[]>(() =>
+    executeFormulaScript(buildDefaultRunnerScript(presets, initialWorkbook, initialCell), initialWorkbook).results
+  );
 
   // Reset when initialWorkbook reference changes (e.g. switching lessons)
   useEffect(() => {
@@ -224,7 +339,10 @@ export function ExcelSimulator({
     setEditingCell(null);
     setActiveHint('');
     setCellFormats({});
-  }, [initialWorkbook, initialCell]);
+    const defaultScript = buildDefaultRunnerScript(presets, cloned, initialCell);
+    setRunnerScript(defaultScript);
+    setRunnerResults(executeFormulaScript(defaultScript, cloned).results);
+  }, [initialWorkbook, initialCell, presets]);
 
   // Apply external formula injection
   useEffect(() => {
@@ -304,6 +422,30 @@ export function ExcelSimulator({
     setFormulaBarInput(preset.formula);
     setEditingCell(null);
     setActiveHint(preset.hint || '');
+  };
+
+  const handleRunCodeWindow = (applyToGrid: boolean) => {
+    const { results, updatedWorkbook, appliedTargets } = executeFormulaScript(
+      runnerScript,
+      workbook
+    );
+    setRunnerResults(results);
+    if (applyToGrid && appliedTargets.length > 0) {
+      const last = appliedTargets[appliedTargets.length - 1];
+      updatedWorkbook.activeSheet = last.sheet;
+      setWorkbook(updatedWorkbook);
+      setSelectedCell(last.cell);
+      setFormulaBarInput(last.formula);
+      setEditingCell(null);
+      onWorkbookChange?.(updatedWorkbook);
+      setActiveHint(
+        `Applied ${appliedTargets.length} formula(s) to the grid (latest: ${last.sheet}!${last.cell}).`
+      );
+    } else if (results.length > 0) {
+      setActiveHint(
+        `Evaluated ${results.length} formula line(s) in the Formula Code Runner.`
+      );
+    }
   };
 
   const handleAddRow = () => {
@@ -860,6 +1002,135 @@ export function ExcelSimulator({
           <p className="text-slate-600 mt-1.5 leading-relaxed">
             {selectedEval?.trace || activeHint}
           </p>
+        )}
+      </div>
+
+      {/* Interactive Formula Code Runner Window */}
+      <div className="border-t border-slate-200 bg-slate-50/70">
+        <div className="px-5 py-3 flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-white">
+          <button
+            type="button"
+            onClick={() => setShowCodeRunner((prev) => !prev)}
+            className="inline-flex items-center gap-2 text-xs font-bold text-slate-900"
+          >
+            <Terminal className="w-4 h-4 text-emerald-700" />
+            <span>Formula Code Runner Console</span>
+            <span className="text-[11px] font-normal text-slate-500">
+              (Write &amp; run single or multi-line Excel formulas)
+            </span>
+            {showCodeRunner ? (
+              <ChevronUp className="w-3.5 h-3.5 text-slate-400" />
+            ) : (
+              <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+            )}
+          </button>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                const raw = activeSheetObj.cells[selectedCell] || '';
+                const line = `${workbook.activeSheet}!${selectedCell} = ${raw.startsWith('=') ? raw : '=SUM(D2:D5)'}`;
+                setRunnerScript((prev) => (prev.trim() ? `${prev.trim()}\n${line}` : line));
+                setShowCodeRunner(true);
+              }}
+              className="px-2.5 py-1 text-[11px] font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-md transition-colors"
+            >
+              + Insert {selectedCell}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const def = buildDefaultRunnerScript(presets, workbook, selectedCell);
+                setRunnerScript(def);
+                setRunnerResults(executeFormulaScript(def, workbook).results);
+              }}
+              className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-md transition-colors"
+            >
+              <RotateCcw className="w-3 h-3" />
+              Reset Code
+            </button>
+          </div>
+        </div>
+
+        {showCodeRunner && (
+          <div className="p-5 space-y-4">
+            <div className="rounded-xl border border-slate-800 bg-slate-950 overflow-hidden">
+              <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 bg-slate-900 border-b border-slate-800">
+                <span className="text-[11px] font-mono text-slate-300">
+                  In [fx]: Excel Formula Script · Sheet: {workbook.activeSheet}
+                </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleRunCodeWindow(false)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1 text-xs font-semibold text-slate-100 bg-slate-700 hover:bg-slate-600 rounded-md transition-colors"
+                  >
+                    <Play className="w-3 h-3" />
+                    Test Run
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleRunCodeWindow(true)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-500 rounded-md transition-colors"
+                  >
+                    <Play className="w-3 h-3" />
+                    Run &amp; Apply to Sheet
+                  </button>
+                </div>
+              </div>
+              <textarea
+                rows={5}
+                value={runnerScript}
+                onChange={(e) => setRunnerScript(e.target.value)}
+                spellCheck={false}
+                placeholder={`Example:\n=SUM(D2:D5)\nD6 = =SUMIF(B2:B5, "West", D2:D5)`}
+                className="w-full p-4 bg-slate-950 text-emerald-300 font-mono text-xs leading-relaxed focus:outline-none resize-y"
+              />
+            </div>
+
+            <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
+              <div className="px-4 py-2 bg-slate-100 border-b border-slate-200 text-[11px] font-mono font-semibold text-slate-600">
+                Out [fx]: Formula Execution Output ({runnerResults.length} expression{runnerResults.length === 1 ? '' : 's'})
+              </div>
+              {runnerResults.length === 0 ? (
+                <div className="px-4 py-3 text-xs text-slate-500 font-mono">
+                  Enter an Excel formula (e.g. =SUM(D2:D5) or D6 = =AVERAGE(D2:D5)) and click Test Run.
+                </div>
+              ) : (
+                <div className="divide-y divide-slate-100 font-mono text-xs">
+                  {runnerResults.map((res) => (
+                    <div
+                      key={`${res.lineNumber}_${res.target}_${res.formula}`}
+                      className="px-4 py-2.5 flex flex-wrap items-center justify-between gap-3"
+                    >
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-[11px] text-slate-400">L{res.lineNumber}</span>
+                          <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 font-semibold text-[11px]">
+                            {res.target}
+                          </span>
+                          <span className="text-slate-800 break-all">{res.formula}</span>
+                        </div>
+                        {res.trace && (
+                          <div className="text-[11px] font-sans text-slate-500">{res.trace}</div>
+                        )}
+                      </div>
+                      <span
+                        className={`px-2.5 py-1 rounded font-bold shrink-0 ${
+                          res.isError
+                            ? 'bg-rose-50 text-rose-700 border border-rose-200'
+                            : 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                        }`}
+                      >
+                        {res.result}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
         )}
       </div>
     </section>

@@ -11,29 +11,73 @@ import {
   Link as LinkIcon,
   Plus,
   Trash2,
-  Video,
 } from 'lucide-react';
 import { Lesson, LessonResource, SyllabusModule } from '../../types/portal';
 import { V2_PROGRAM_ID } from '../../lib/seedData';
 import { EXCEL_COURSE_PROGRAM_ID } from '../../lib/excelCourseData';
+import { SQL_COURSE_PROGRAM_ID } from '../../lib/sqlCourseData';
+import { STATISTICS_COURSE_PROGRAM_ID } from '../../lib/statisticsCourseData';
 import { POWERBI_COURSE_PROGRAM_ID } from '../../lib/powerBICourseData';
+import { TABLEAU_COURSE_PROGRAM_ID } from '../../lib/tableauCourseData';
+import { PYTHON_COURSE_PROGRAM_ID } from '../../lib/pythonCourseData';
 import { uploadPortalFile } from '../../lib/fileUpload';
 import { EmptyState } from '../ui/PortalPrimitives';
 
-type CourseTrackFilter = 'all' | 'excel' | 'powerbi' | 'core';
+type CourseTrackFilter = 'all' | 'excel' | 'sql' | 'stats' | 'powerbi' | 'tableau' | 'python' | 'core';
 
 function isExcelModule(m: SyllabusModule): boolean {
   return m.programId === EXCEL_COURSE_PROGRAM_ID || m.id.startsWith('excel_mod_');
+}
+
+function isSqlModule(m: SyllabusModule): boolean {
+  return m.programId === SQL_COURSE_PROGRAM_ID || m.id.startsWith('sql_mod_');
+}
+
+function isStatsModule(m: SyllabusModule): boolean {
+  return m.programId === STATISTICS_COURSE_PROGRAM_ID || m.id.startsWith('stats_mod_');
 }
 
 function isPowerBIModule(m: SyllabusModule): boolean {
   return m.programId === POWERBI_COURSE_PROGRAM_ID || m.id.startsWith('pbi_mod_');
 }
 
+function isTableauModule(m: SyllabusModule): boolean {
+  return m.programId === TABLEAU_COURSE_PROGRAM_ID || m.id.startsWith('tab_mod_');
+}
+
+function isPythonModule(m: SyllabusModule): boolean {
+  return m.programId === PYTHON_COURSE_PROGRAM_ID || m.id.startsWith('py_mod_');
+}
+
+function isCoreModule(m: SyllabusModule): boolean {
+  return (
+    !isExcelModule(m) &&
+    !isSqlModule(m) &&
+    !isStatsModule(m) &&
+    !isPowerBIModule(m) &&
+    !isTableauModule(m) &&
+    !isPythonModule(m)
+  );
+}
+
 function getTrackShortLabel(m: SyllabusModule): string {
   if (isExcelModule(m)) return 'Excel';
+  if (isSqlModule(m)) return 'SQL';
+  if (isStatsModule(m)) return 'Statistics';
   if (isPowerBIModule(m)) return 'Power BI';
+  if (isTableauModule(m)) return 'Tableau';
+  if (isPythonModule(m)) return 'Python';
   return 'Core';
+}
+
+function getProgramIdForFilter(filter: CourseTrackFilter): string {
+  if (filter === 'excel') return EXCEL_COURSE_PROGRAM_ID;
+  if (filter === 'sql') return SQL_COURSE_PROGRAM_ID;
+  if (filter === 'stats') return STATISTICS_COURSE_PROGRAM_ID;
+  if (filter === 'powerbi') return POWERBI_COURSE_PROGRAM_ID;
+  if (filter === 'tableau') return TABLEAU_COURSE_PROGRAM_ID;
+  if (filter === 'python') return PYTHON_COURSE_PROGRAM_ID;
+  return V2_PROGRAM_ID;
 }
 
 export function AdminSyllabusView({
@@ -61,10 +105,12 @@ export function AdminSyllabusView({
 
   const visibleModules = useMemo(() => {
     if (trackFilter === 'excel') return modules.filter(isExcelModule);
+    if (trackFilter === 'sql') return modules.filter(isSqlModule);
+    if (trackFilter === 'stats') return modules.filter(isStatsModule);
     if (trackFilter === 'powerbi') return modules.filter(isPowerBIModule);
-    if (trackFilter === 'core') {
-      return modules.filter((m) => !isExcelModule(m) && !isPowerBIModule(m));
-    }
+    if (trackFilter === 'tableau') return modules.filter(isTableauModule);
+    if (trackFilter === 'python') return modules.filter(isPythonModule);
+    if (trackFilter === 'core') return modules.filter(isCoreModule);
     return modules;
   }, [modules, trackFilter]);
 
@@ -81,13 +127,7 @@ export function AdminSyllabusView({
 
   const resetForm = () => {
     setEditingId(undefined);
-    setProgramId(
-      trackFilter === 'excel'
-        ? EXCEL_COURSE_PROGRAM_ID
-        : trackFilter === 'powerbi'
-          ? POWERBI_COURSE_PROGRAM_ID
-          : V2_PROGRAM_ID
-    );
+    setProgramId(getProgramIdForFilter(trackFilter));
     setWeekNumber(String(visibleModules.length + 1));
     setTitle('');
     setDescription('');
@@ -140,12 +180,13 @@ export function AdminSyllabusView({
         {(
           [
             { id: 'all', label: `All Modules (${modules.length})` },
-            { id: 'excel', label: `Excel Course (${modules.filter(isExcelModule).length})` },
-            { id: 'powerbi', label: `Power BI Course (${modules.filter(isPowerBIModule).length})` },
-            {
-              id: 'core',
-              label: `Core Track (${modules.filter((m) => !isExcelModule(m) && !isPowerBIModule(m)).length})`,
-            },
+            { id: 'excel', label: `Excel (${modules.filter(isExcelModule).length})` },
+            { id: 'sql', label: `SQL (${modules.filter(isSqlModule).length})` },
+            { id: 'stats', label: `Statistics (${modules.filter(isStatsModule).length})` },
+            { id: 'powerbi', label: `Power BI (${modules.filter(isPowerBIModule).length})` },
+            { id: 'tableau', label: `Tableau (${modules.filter(isTableauModule).length})` },
+            { id: 'python', label: `Python (${modules.filter(isPythonModule).length})` },
+            { id: 'core', label: `Core (${modules.filter(isCoreModule).length})` },
           ] as const
         ).map((tab) => (
           <button
@@ -154,13 +195,7 @@ export function AdminSyllabusView({
             onClick={() => {
               setTrackFilter(tab.id);
               if (!editingId) {
-                setProgramId(
-                  tab.id === 'excel'
-                    ? EXCEL_COURSE_PROGRAM_ID
-                    : tab.id === 'powerbi'
-                      ? POWERBI_COURSE_PROGRAM_ID
-                      : V2_PROGRAM_ID
-                );
+                setProgramId(getProgramIdForFilter(tab.id));
               }
             }}
             className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors ${
@@ -191,11 +226,7 @@ export function AdminSyllabusView({
                       </span>
                       <span>·</span>
                       <span className="font-medium text-slate-600">
-                        {isExcelModule(m)
-                          ? 'Excel 8-Module Course'
-                          : isPowerBIModule(m)
-                            ? 'Power BI 8-Module Course'
-                            : 'Core 10-Module Track'}
+                        {getTrackShortLabel(m)} Track
                       </span>
                       <span>·</span>
                       <span>{m.isPublished ? 'Published' : 'Draft'}</span>
@@ -278,7 +309,11 @@ export function AdminSyllabusView({
               className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
             >
               <option value={EXCEL_COURSE_PROGRAM_ID}>Excel 8-Module Course</option>
+              <option value={SQL_COURSE_PROGRAM_ID}>SQL 8-Module Track</option>
+              <option value={STATISTICS_COURSE_PROGRAM_ID}>Statistics 8-Module Track</option>
               <option value={POWERBI_COURSE_PROGRAM_ID}>Power BI 8-Module Course</option>
+              <option value={TABLEAU_COURSE_PROGRAM_ID}>Tableau 8-Module Track</option>
+              <option value={PYTHON_COURSE_PROGRAM_ID}>Python 8-Module Course</option>
               <option value={V2_PROGRAM_ID}>Core 10-Module Data Analyst Track</option>
             </select>
           </div>
@@ -393,15 +428,14 @@ export function AdminLessonsView({
   const [moduleId, setModuleId] = useState<string>(modules[0]?.id || '');
   const [title, setTitle] = useState('');
   const [summary, setSummary] = useState('');
-  const [videoUrl, setVideoUrl] = useState('');
   const [content, setContent] = useState('');
   const [durationMinutes, setDurationMinutes] = useState('40');
   const [isPublished, setIsPublished] = useState(true);
   const [saving, setSaving] = useState(false);
 
-  // Resource attachment state (PDF / Dataset / Guide / Video URL)
+  // Resource attachment state (PDF / Dataset / Guide)
   const [resTitle, setResTitle] = useState('');
-  const [resType, setResType] = useState<'PDF' | 'Dataset' | 'Guide' | 'Video'>('PDF');
+  const [resType, setResType] = useState<'PDF' | 'Dataset' | 'Guide'>('PDF');
   const [resLessonId, setResLessonId] = useState<string>('');
   const [resExternalUrl, setResExternalUrl] = useState<string>('');
   const [resFile, setResFile] = useState<File | null>(null);
@@ -409,10 +443,12 @@ export function AdminLessonsView({
 
   const trackModules = useMemo(() => {
     if (trackFilter === 'excel') return modules.filter(isExcelModule);
+    if (trackFilter === 'sql') return modules.filter(isSqlModule);
+    if (trackFilter === 'stats') return modules.filter(isStatsModule);
     if (trackFilter === 'powerbi') return modules.filter(isPowerBIModule);
-    if (trackFilter === 'core') {
-      return modules.filter((m) => !isExcelModule(m) && !isPowerBIModule(m));
-    }
+    if (trackFilter === 'tableau') return modules.filter(isTableauModule);
+    if (trackFilter === 'python') return modules.filter(isPythonModule);
+    if (trackFilter === 'core') return modules.filter(isCoreModule);
     return modules;
   }, [modules, trackFilter]);
 
@@ -444,7 +480,6 @@ export function AdminLessonsView({
     setModuleId(l.moduleId);
     setTitle(l.title);
     setSummary(l.summary);
-    setVideoUrl(l.videoUrl || '');
     setContent(l.content);
     setDurationMinutes(String(l.durationMinutes));
     setIsPublished(l.isPublished);
@@ -454,7 +489,6 @@ export function AdminLessonsView({
     setEditingId(undefined);
     setTitle('');
     setSummary('');
-    setVideoUrl('');
     setContent('');
     setDurationMinutes('40');
     setIsPublished(true);
@@ -474,7 +508,7 @@ export function AdminLessonsView({
           title,
           summary,
           content,
-          videoUrl: videoUrl.trim(),
+          videoUrl: '',
           durationMinutes: Number(durationMinutes) || 30,
           orderIndex: existing ? existing.orderIndex : lessons.length + 1,
           isPublished,
@@ -533,9 +567,13 @@ export function AdminLessonsView({
           {(
             [
               { id: 'all', label: 'All Tracks' },
-              { id: 'excel', label: 'Excel 8-Module Course' },
-              { id: 'powerbi', label: 'Power BI 8-Module Course' },
-              { id: 'core', label: 'Core 10-Module Track' },
+              { id: 'excel', label: 'Excel' },
+              { id: 'sql', label: 'SQL' },
+              { id: 'stats', label: 'Statistics' },
+              { id: 'powerbi', label: 'Power BI' },
+              { id: 'tableau', label: 'Tableau' },
+              { id: 'python', label: 'Python' },
+              { id: 'core', label: 'Core' },
             ] as const
           ).map((tab) => (
             <button
@@ -598,14 +636,6 @@ export function AdminLessonsView({
                           <span>{l.durationMinutes} mins</span>
                           <span>·</span>
                           <span>{l.isPublished ? 'Published' : 'Draft'}</span>
-                          {l.videoUrl && (
-                            <>
-                              <span>·</span>
-                              <span className="inline-flex items-center gap-1 text-indigo-700 font-sans font-medium">
-                                <Video className="w-3 h-3" /> Video linked
-                              </span>
-                            </>
-                          )}
                         </div>
                         <h3 className="text-sm font-bold text-slate-900">{l.title}</h3>
                         <p className="text-xs text-slate-600 mt-1">{l.summary}</p>
@@ -639,7 +669,7 @@ export function AdminLessonsView({
           <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
             <div>
               <h3 className="text-sm font-bold text-slate-900">
-                Attached Learning Materials (PDFs, Datasets, Guides & Video Links)
+                Attached Learning Materials (PDFs, Datasets &amp; Written Guides)
               </h3>
               <p className="text-xs text-slate-500 mt-0.5">
                 Attaches to:{' '}
@@ -684,14 +714,13 @@ export function AdminLessonsView({
                 <select
                   value={resType}
                   onChange={(e) =>
-                    setResType(e.target.value as 'PDF' | 'Dataset' | 'Guide' | 'Video')
+                    setResType(e.target.value as 'PDF' | 'Dataset' | 'Guide')
                   }
                   className="px-3 py-2 text-sm border border-slate-300 rounded-lg"
                 >
                   <option value="PDF">PDF Resource</option>
                   <option value="Dataset">CSV / Excel Dataset</option>
                   <option value="Guide">Study Guide</option>
-                  <option value="Video">Video Resource</option>
                 </select>
               </div>
 
@@ -717,7 +746,7 @@ export function AdminLessonsView({
                     type="url"
                     value={resExternalUrl}
                     onChange={(e) => setResExternalUrl(e.target.value)}
-                    placeholder="Optional external URL (YouTube, Drive PDF, etc.) if not uploading file"
+                    placeholder="Optional external URL (Drive PDF, documentation, etc.) if not uploading file"
                     className="w-full pl-8 pr-3 py-2 text-xs sm:text-sm border border-slate-300 rounded-lg"
                   />
                 </div>
@@ -729,7 +758,7 @@ export function AdminLessonsView({
                   {resFile ? resFile.name : 'Upload PDF / CSV / XLSX'}
                   <input
                     type="file"
-                    accept=".pdf,.csv,.xlsx,.sql,.ipynb,.txt,.json,.mp4"
+                    accept=".pdf,.csv,.xlsx,.sql,.py,.ipynb,.twb,.twbx,.txt,.json"
                     className="hidden"
                     onChange={(e) => setResFile(e.target.files?.[0] || null)}
                   />
@@ -795,19 +824,6 @@ export function AdminLessonsView({
               required
               value={summary}
               onChange={(e) => setSummary(e.target.value)}
-              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
-            />
-          </div>
-
-          <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1">
-              Video Lesson Link (YouTube, Vimeo, or MP4 URL · Optional)
-            </label>
-            <input
-              type="url"
-              value={videoUrl}
-              onChange={(e) => setVideoUrl(e.target.value)}
-              placeholder="https://www.youtube.com/watch?v=..."
               className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
             />
           </div>

@@ -30,7 +30,7 @@ service cloud.firestore {
     function isAdmin() {
       return isVerifiedUser() && (
         exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
-        request.auth.token.email == 'pritigaikwad04121992@gmail.com'
+        request.auth.token.email in ['erpritigaikwad04@gmail.com', 'pritigaikwad04121992@gmail.com']
       );
     }
 
@@ -425,6 +425,25 @@ service cloud.firestore {
       data.issuedAt is timestamp;
     }
 
+    function isValidLeaderboardEntry(data) {
+      return data.keys().hasAll([
+        'studentUid', 'displayName', 'completedLessons', 'evaluatedAssignments',
+        'totalAssignmentMarks', 'avgAssignmentScore', 'isActive', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'studentUid', 'displayName', 'completedLessons', 'evaluatedAssignments',
+        'totalAssignmentMarks', 'avgAssignmentScore', 'isActive', 'updatedAt'
+      ]) &&
+      isValidId(data.studentUid) &&
+      isValidString(data.displayName, 2, 120) &&
+      data.completedLessons is number && data.completedLessons >= 0 && data.completedLessons <= 1000 &&
+      data.evaluatedAssignments is number && data.evaluatedAssignments >= 0 && data.evaluatedAssignments <= 500 &&
+      data.totalAssignmentMarks is number && data.totalAssignmentMarks >= 0 && data.totalAssignmentMarks <= 100000 &&
+      data.avgAssignmentScore is number && data.avgAssignmentScore >= 0 && data.avgAssignmentScore <= 100 &&
+      data.isActive is bool &&
+      data.updatedAt is timestamp;
+    }
+
     // --- Collection Rules ---
 
     match /profiles/{userId} {
@@ -738,6 +757,45 @@ service cloud.firestore {
         incoming().studentUid == existing().studentUid &&
         incoming().issuedAt == existing().issuedAt;
       allow delete: if isValidId(certificateId) && isAdmin();
+    }
+
+    match /leaderboard/{studentUid} {
+      allow get: if isValidId(studentUid) && isSignedIn() && (
+        isAdmin() ||
+        isOwner(studentUid) ||
+        (resource != null && existing().isActive == true)
+      );
+      allow list: if isSignedIn() && (isAdmin() || existing().isActive == true);
+      allow create: if isValidId(studentUid) &&
+        isVerifiedUser() &&
+        isValidLeaderboardEntry(incoming()) &&
+        incoming().studentUid == studentUid &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            incoming().studentUid == request.auth.uid &&
+            incoming().evaluatedAssignments == 0 &&
+            incoming().totalAssignmentMarks == 0 &&
+            incoming().avgAssignmentScore == 0 &&
+            incoming().isActive == true
+          )
+        );
+      allow update: if isValidId(studentUid) &&
+        isVerifiedUser() &&
+        isValidLeaderboardEntry(incoming()) &&
+        incoming().studentUid == existing().studentUid &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            existing().studentUid == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'completedLessons', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(studentUid) && isAdmin();
     }
 
     match /system_meta/{docId} {

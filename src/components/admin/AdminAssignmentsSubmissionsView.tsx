@@ -43,7 +43,7 @@ export function AdminAssignmentsView({
   onDeleteAssignment: (id: string) => Promise<void>;
   onAttachFile: (file: Omit<AssignmentFile, 'id' | 'createdAt'>) => Promise<void>;
 }) {
-  const [trackFilter, setTrackFilter] = useState<'all' | 'excel' | 'powerbi' | 'core'>('all');
+  const [trackFilter, setTrackFilter] = useState<'all' | 'excel' | 'sql' | 'stats' | 'powerbi' | 'tableau' | 'python' | 'core'>('all');
   const [editingId, setEditingId] = useState<string | undefined>(undefined);
   const [title, setTitle] = useState('');
   const [instructions, setInstructions] = useState('');
@@ -60,13 +60,26 @@ export function AdminAssignmentsView({
 
   const isExcelAsgn = (a: Assignment) =>
     a.id.startsWith('excel_asgn_') || a.moduleId.startsWith('excel_mod_');
+  const isSqlAsgn = (a: Assignment) =>
+    a.id.startsWith('sql_asgn_') || a.moduleId.startsWith('sql_mod_');
+  const isStatsAsgn = (a: Assignment) =>
+    a.id.startsWith('stats_asgn_') || a.moduleId.startsWith('stats_mod_');
   const isPbiAsgn = (a: Assignment) =>
     a.id.startsWith('pbi_asgn_') || a.moduleId.startsWith('pbi_mod_');
+  const isTabAsgn = (a: Assignment) =>
+    a.id.startsWith('tab_asgn_') || a.moduleId.startsWith('tab_mod_');
+  const isPyAsgn = (a: Assignment) =>
+    a.id.startsWith('py_asgn_') || a.moduleId.startsWith('py_mod_');
 
   const visibleAssignments = assignments.filter((a) => {
     if (trackFilter === 'excel') return isExcelAsgn(a);
+    if (trackFilter === 'sql') return isSqlAsgn(a);
+    if (trackFilter === 'stats') return isStatsAsgn(a);
     if (trackFilter === 'powerbi') return isPbiAsgn(a);
-    if (trackFilter === 'core') return !isExcelAsgn(a) && !isPbiAsgn(a);
+    if (trackFilter === 'tableau') return isTabAsgn(a);
+    if (trackFilter === 'python') return isPyAsgn(a);
+    if (trackFilter === 'core')
+      return !isExcelAsgn(a) && !isSqlAsgn(a) && !isStatsAsgn(a) && !isPbiAsgn(a) && !isTabAsgn(a) && !isPyAsgn(a);
     return true;
   });
 
@@ -154,18 +167,34 @@ export function AdminAssignmentsView({
       <div className="inline-flex flex-wrap p-1 bg-slate-100 border border-slate-200 rounded-lg">
         {(
           [
-            { id: 'all', label: `All Assignments (${assignments.length})` },
+            { id: 'all', label: `All (${assignments.length})` },
             {
               id: 'excel',
-              label: `Excel Course (${assignments.filter(isExcelAsgn).length})`,
+              label: `Excel (${assignments.filter(isExcelAsgn).length})`,
+            },
+            {
+              id: 'sql',
+              label: `SQL (${assignments.filter(isSqlAsgn).length})`,
+            },
+            {
+              id: 'stats',
+              label: `Statistics (${assignments.filter(isStatsAsgn).length})`,
             },
             {
               id: 'powerbi',
-              label: `Power BI Course (${assignments.filter(isPbiAsgn).length})`,
+              label: `Power BI (${assignments.filter(isPbiAsgn).length})`,
+            },
+            {
+              id: 'tableau',
+              label: `Tableau (${assignments.filter(isTabAsgn).length})`,
+            },
+            {
+              id: 'python',
+              label: `Python (${assignments.filter(isPyAsgn).length})`,
             },
             {
               id: 'core',
-              label: `Core Track (${assignments.filter((a) => !isExcelAsgn(a) && !isPbiAsgn(a)).length})`,
+              label: `Core (${assignments.filter((a) => !isExcelAsgn(a) && !isSqlAsgn(a) && !isStatsAsgn(a) && !isPbiAsgn(a) && !isTabAsgn(a) && !isPyAsgn(a)).length})`,
             },
           ] as const
         ).map((tab) => (
@@ -198,7 +227,20 @@ export function AdminAssignmentsView({
                 <div className="flex items-start justify-between gap-3">
                   <div>
                     <div className="text-xs font-mono text-slate-500 mb-1">
-                      {isExcelAsgn(a) ? 'Excel' : isPbiAsgn(a) ? 'Power BI' : 'Core'} Module {a.weekNumber} · Due {a.dueDate} · {a.maxMarks} marks ·{' '}
+                      {isExcelAsgn(a)
+                        ? 'Excel'
+                        : isSqlAsgn(a)
+                          ? 'SQL'
+                          : isStatsAsgn(a)
+                            ? 'Statistics'
+                            : isPbiAsgn(a)
+                              ? 'Power BI'
+                              : isTabAsgn(a)
+                                ? 'Tableau'
+                                : isPyAsgn(a)
+                                  ? 'Python'
+                                  : 'Core'}{' '}
+                      Module {a.weekNumber} · Due {a.dueDate} · {a.maxMarks} marks ·{' '}
                       {a.assignedToAll
                         ? 'All Students'
                         : `${a.assignedStudentUids.length} Selected`}
@@ -351,7 +393,7 @@ export function AdminAssignmentsView({
             <span>{datasetFile ? datasetFile.name : 'Choose CSV / XLSX / SQL / PDF'}</span>
             <input
               type="file"
-              accept=".csv,.xlsx,.xls,.sql,.pdf,.ipynb,.json,.txt"
+              accept=".csv,.xlsx,.xls,.sql,.py,.pdf,.ipynb,.twb,.twbx,.json,.txt"
               className="hidden"
               onChange={(e) => setDatasetFile(e.target.files?.[0] || null)}
             />

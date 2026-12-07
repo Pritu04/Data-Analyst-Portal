@@ -25,6 +25,50 @@ import {
   POWERBI_COURSE_QUIZZES,
   POWERBI_COURSE_RESOURCES,
 } from './powerBICourseData';
+import {
+  PYTHON_COURSE_ASSIGNMENTS,
+  PYTHON_COURSE_ASSIGNMENT_FILES,
+  PYTHON_COURSE_LESSONS,
+  PYTHON_COURSE_MODULES,
+  PYTHON_COURSE_PROGRAM_ID,
+  PYTHON_COURSE_PROJECTS,
+  PYTHON_COURSE_QUESTIONS,
+  PYTHON_COURSE_QUIZZES,
+  PYTHON_COURSE_RESOURCES,
+} from './pythonCourseData';
+import {
+  SQL_COURSE_ASSIGNMENTS,
+  SQL_COURSE_ASSIGNMENT_FILES,
+  SQL_COURSE_LESSONS,
+  SQL_COURSE_MODULES,
+  SQL_COURSE_PROGRAM_ID,
+  SQL_COURSE_PROJECTS,
+  SQL_COURSE_QUESTIONS,
+  SQL_COURSE_QUIZZES,
+  SQL_COURSE_RESOURCES,
+} from './sqlCourseData';
+import {
+  STATISTICS_COURSE_ASSIGNMENTS,
+  STATISTICS_COURSE_ASSIGNMENT_FILES,
+  STATISTICS_COURSE_LESSONS,
+  STATISTICS_COURSE_MODULES,
+  STATISTICS_COURSE_PROGRAM_ID,
+  STATISTICS_COURSE_PROJECTS,
+  STATISTICS_COURSE_QUESTIONS,
+  STATISTICS_COURSE_QUIZZES,
+  STATISTICS_COURSE_RESOURCES,
+} from './statisticsCourseData';
+import {
+  TABLEAU_COURSE_ASSIGNMENTS,
+  TABLEAU_COURSE_ASSIGNMENT_FILES,
+  TABLEAU_COURSE_LESSONS,
+  TABLEAU_COURSE_MODULES,
+  TABLEAU_COURSE_PROGRAM_ID,
+  TABLEAU_COURSE_PROJECTS,
+  TABLEAU_COURSE_QUESTIONS,
+  TABLEAU_COURSE_QUIZZES,
+  TABLEAU_COURSE_RESOURCES,
+} from './tableauCourseData';
 
 export const DEFAULT_PROGRAM_ID = 'prog_data_analyst_2026';
 export const V2_PROGRAM_ID = 'prog_data_analyst_v2';
@@ -1112,7 +1156,7 @@ async function runInitialCurriculumSeed(
         title: les.title.slice(0, 180),
         summary: les.summary.slice(0, 1000),
         content: les.content.slice(0, 15000),
-        videoUrl: (les.videoUrl || '').slice(0, 500),
+        videoUrl: '',
         durationMinutes: les.durationMinutes || 30,
         orderIndex: les.orderIndex || 1,
         isPublished: true,
@@ -1263,7 +1307,7 @@ async function runInitialCurriculumSeed(
         title: les.title.slice(0, 180),
         summary: les.summary.slice(0, 1000),
         content: les.content.slice(0, 15000),
-        videoUrl: (les.videoUrl || '').slice(0, 500),
+        videoUrl: '',
         durationMinutes: les.durationMinutes || 35,
         orderIndex: les.orderIndex || 1,
         isPublished: true,
@@ -1471,11 +1515,15 @@ export async function syncDetailedTextCurriculum(
 
     await seedExcelCourseCurriculum(callerUid, { overwriteExisting: true });
     await seedPowerBICourseCurriculum(callerUid, { overwriteExisting: true });
+    await seedPythonCourseCurriculum(callerUid, { overwriteExisting: true });
+    await seedSqlCourseCurriculum(callerUid, { overwriteExisting: true });
+    await seedStatisticsCourseCurriculum(callerUid, { overwriteExisting: true });
+    await seedTableauCourseCurriculum(callerUid, { overwriteExisting: true });
 
     return {
       seeded: true,
       message:
-        'Detailed 10-module Data Analyst syllabus + 8-module Excel Course + 8-module Power BI Course synchronized to Firestore.',
+        'Detailed 8-module Excel, SQL, Statistics, Power BI, Tableau & Python courses synchronized to Firestore.',
     };
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, 'curriculum_sync_text_v3');
@@ -1587,7 +1635,7 @@ async function runExcelCourseSeed(
         title: les.title.slice(0, 180),
         summary: les.summary.slice(0, 1000),
         content: les.content.slice(0, 15000),
-        videoUrl: (les.videoUrl || '').slice(0, 500),
+        videoUrl: '',
         durationMinutes: les.durationMinutes || 30,
         orderIndex: les.orderIndex || 1,
         isPublished: les.isPublished,
@@ -1819,7 +1867,7 @@ async function runPowerBICourseSeed(
         title: les.title.slice(0, 180),
         summary: les.summary.slice(0, 1000),
         content: les.content.slice(0, 15000),
-        videoUrl: (les.videoUrl || '').slice(0, 500),
+        videoUrl: '',
         durationMinutes: les.durationMinutes || 35,
         orderIndex: les.orderIndex || 1,
         isPublished: les.isPublished,
@@ -1943,5 +1991,933 @@ async function runPowerBICourseSeed(
     };
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, 'powerbi_course_seed_v1');
+  }
+}
+
+let inFlightPythonSeed: Promise<{ seeded: boolean; message: string }> | null = null;
+
+export async function seedPythonCourseCurriculum(
+  callerUid: string,
+  options?: { overwriteExisting?: boolean }
+): Promise<{ seeded: boolean; message: string }> {
+  if (inFlightPythonSeed && !options?.overwriteExisting) {
+    return inFlightPythonSeed;
+  }
+  const run = runPythonCourseSeed(callerUid, options);
+  if (!options?.overwriteExisting) {
+    inFlightPythonSeed = run;
+  }
+  try {
+    return await run;
+  } finally {
+    if (!options?.overwriteExisting) {
+      inFlightPythonSeed = null;
+    }
+  }
+}
+
+async function runPythonCourseSeed(
+  callerUid: string,
+  options?: { overwriteExisting?: boolean }
+): Promise<{ seeded: boolean; message: string }> {
+  const pyMetaRef = doc(db, 'system_meta', 'python_course_v1');
+  if (!options?.overwriteExisting) {
+    try {
+      const snap = await getDoc(pyMetaRef);
+      if (snap.exists()) {
+        return { seeded: false, message: '8-Module Python Course is already synced.' };
+      }
+    } catch {
+      // Proceed for admins if meta check was missing
+    }
+  }
+
+  try {
+    let batch = writeBatch(db);
+    let opCount = 0;
+
+    const flushIfNeeded = async () => {
+      if (opCount >= 380) {
+        await batch.commit();
+        batch = writeBatch(db);
+        opCount = 0;
+      }
+    };
+
+    const upsert = async (
+      colName: string,
+      docId: string,
+      payload: Record<string, unknown>,
+      optionsArg?: { hasUpdatedAt?: boolean }
+    ) => {
+      const ref = doc(db, colName, docId);
+      const snap = await getDoc(ref);
+      if (snap.exists()) {
+        if (optionsArg?.hasUpdatedAt !== false) {
+          batch.update(ref, { ...payload, updatedAt: serverTimestamp() });
+        } else {
+          batch.update(ref, payload);
+        }
+      } else {
+        const timestamps: Record<string, unknown> = { createdAt: serverTimestamp() };
+        if (optionsArg?.hasUpdatedAt !== false) {
+          timestamps.updatedAt = serverTimestamp();
+        }
+        batch.set(ref, { ...payload, ...timestamps });
+      }
+      opCount++;
+      await flushIfNeeded();
+    };
+
+    await upsert('internship_programs', PYTHON_COURSE_PROGRAM_ID, {
+      title: 'Python for Data Analytics (Beginner to Advanced · 8 Modules)',
+      description:
+        'Complete 2-week (14-day) hands-on Python Data Analyst course covering Python Foundations, NumPy Vectorization, Pandas DataFrames, Data Cleaning & Outliers, GroupBy & Merge, Matplotlib/Seaborn EDA, and Automated Pipelines.',
+      durationWeeks: 2,
+      organizationName: 'DataCraft Analytics Academy',
+      authorizedSignatory: 'Priti Gaikwad, Lead Analytics Director',
+      isActive: true,
+    });
+
+    for (const mod of PYTHON_COURSE_MODULES) {
+      await upsert('modules', mod.id, {
+        programId: mod.programId,
+        weekNumber: mod.weekNumber,
+        title: mod.title.slice(0, 180),
+        description: mod.description.slice(0, 2500),
+        objectives: mod.objectives.slice(0, 20),
+        practicalExercise: mod.practicalExercise.slice(0, 2500),
+        orderIndex: mod.orderIndex,
+        isPublished: mod.isPublished,
+      });
+    }
+
+    for (const les of PYTHON_COURSE_LESSONS) {
+      await upsert('lessons', les.id, {
+        moduleId: les.moduleId,
+        weekNumber: les.weekNumber,
+        title: les.title.slice(0, 180),
+        summary: les.summary.slice(0, 1000),
+        content: les.content.slice(0, 15000),
+        videoUrl: '',
+        durationMinutes: les.durationMinutes || 35,
+        orderIndex: les.orderIndex || 1,
+        isPublished: les.isPublished,
+      });
+    }
+
+    for (const res of PYTHON_COURSE_RESOURCES) {
+      await upsert(
+        'lesson_resources',
+        res.id,
+        {
+          lessonId: res.lessonId || '',
+          moduleId: res.moduleId,
+          title: res.title.slice(0, 180),
+          resourceType: res.resourceType,
+          fileUrl: res.fileUrl.slice(0, 600),
+          fileName: res.fileName.slice(0, 200),
+          isPublished: res.isPublished,
+        },
+        { hasUpdatedAt: false }
+      );
+    }
+
+    for (const a of PYTHON_COURSE_ASSIGNMENTS) {
+      await upsert('assignments', a.id, {
+        title: a.title.slice(0, 180),
+        instructions: a.instructions.slice(0, 6000),
+        moduleId: a.moduleId,
+        weekNumber: a.weekNumber,
+        dueDate: a.dueDate.slice(0, 40),
+        maxMarks: a.maxMarks,
+        tasks: a.tasks.slice(0, 25),
+        submissionsEnabled: a.submissionsEnabled,
+        assignedToAll: a.assignedToAll,
+        assignedStudentUids: a.assignedStudentUids.slice(0, 200),
+        isPublished: a.isPublished,
+      });
+    }
+
+    for (const af of PYTHON_COURSE_ASSIGNMENT_FILES) {
+      await upsert(
+        'assignment_files',
+        af.id,
+        {
+          assignmentId: af.assignmentId,
+          title: af.title.slice(0, 180),
+          fileName: af.fileName.slice(0, 200),
+          fileType: af.fileType.slice(0, 80),
+          fileUrl: af.fileUrl.slice(0, 600),
+          fileSize: af.fileSize,
+          isPublished: af.isPublished,
+        },
+        { hasUpdatedAt: false }
+      );
+    }
+
+    for (const p of PYTHON_COURSE_PROJECTS) {
+      await upsert('projects', p.id, {
+        title: p.title.slice(0, 180),
+        description: p.description.slice(0, 3000),
+        tools: p.tools.slice(0, 12),
+        deliverables: p.deliverables.slice(0, 20),
+        datasetUrl: p.datasetUrl.slice(0, 600),
+        datasetName: p.datasetName.slice(0, 200),
+        dueDate: p.dueDate.slice(0, 40),
+        maxMarks: p.maxMarks,
+        isPublished: p.isPublished,
+      });
+    }
+
+    for (const qz of PYTHON_COURSE_QUIZZES) {
+      await upsert('quizzes', qz.id, {
+        title: qz.title.slice(0, 180),
+        description: qz.description.slice(0, 1500),
+        weekNumber: qz.weekNumber,
+        moduleId: qz.moduleId,
+        durationMinutes: qz.durationMinutes,
+        passingPercentage: qz.passingPercentage,
+        isPublished: qz.isPublished,
+      });
+    }
+
+    for (const qq of PYTHON_COURSE_QUESTIONS) {
+      await upsert(
+        'quiz_questions',
+        qq.id,
+        {
+          quizId: qq.quizId,
+          questionType: qq.questionType,
+          prompt: qq.prompt.slice(0, 1500),
+          options: qq.options.slice(0, 6),
+          correctIndex: qq.correctIndex,
+          explanation: qq.explanation.slice(0, 1500),
+          points: qq.points,
+          orderIndex: qq.orderIndex,
+          isPublished: qq.isPublished,
+        },
+        { hasUpdatedAt: false }
+      );
+    }
+
+    const metaSnap = await getDoc(pyMetaRef);
+    if (metaSnap.exists()) {
+      batch.update(pyMetaRef, {
+        seededAt: serverTimestamp(),
+        seededBy: callerUid,
+        version: 1,
+      });
+    } else {
+      batch.set(pyMetaRef, {
+        seededAt: serverTimestamp(),
+        seededBy: callerUid,
+        version: 1,
+      });
+    }
+
+    await batch.commit();
+    return {
+      seeded: true,
+      message: '8-Module Python Course (16 lessons, 8 quizzes, 4 assignments, 4 projects) synced to Firestore.',
+    };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, 'python_course_seed_v1');
+  }
+}
+
+let inFlightSqlSeed: Promise<{ seeded: boolean; message: string }> | null = null;
+
+export async function seedSqlCourseCurriculum(
+  callerUid: string,
+  options?: { overwriteExisting?: boolean }
+): Promise<{ seeded: boolean; message: string }> {
+  if (inFlightSqlSeed && !options?.overwriteExisting) {
+    return inFlightSqlSeed;
+  }
+  const run = runSqlCourseSeed(callerUid, options);
+  if (!options?.overwriteExisting) {
+    inFlightSqlSeed = run;
+  }
+  try {
+    return await run;
+  } finally {
+    if (!options?.overwriteExisting) {
+      inFlightSqlSeed = null;
+    }
+  }
+}
+
+async function runSqlCourseSeed(
+  callerUid: string,
+  options?: { overwriteExisting?: boolean }
+): Promise<{ seeded: boolean; message: string }> {
+  const sqlMetaRef = doc(db, 'system_meta', 'sql_course_v1');
+  if (!options?.overwriteExisting) {
+    try {
+      const snap = await getDoc(sqlMetaRef);
+      if (snap.exists()) {
+        return { seeded: false, message: '8-Module SQL Course is already synced.' };
+      }
+    } catch {
+      // Proceed for admins if meta check was missing
+    }
+  }
+
+  try {
+    let batch = writeBatch(db);
+    let opCount = 0;
+
+    const flushIfNeeded = async () => {
+      if (opCount >= 380) {
+        await batch.commit();
+        batch = writeBatch(db);
+        opCount = 0;
+      }
+    };
+
+    const upsert = async (
+      colName: string,
+      docId: string,
+      payload: Record<string, unknown>,
+      optionsArg?: { hasUpdatedAt?: boolean }
+    ) => {
+      const ref = doc(db, colName, docId);
+      const snap = await getDoc(ref);
+      if (snap.exists()) {
+        if (optionsArg?.hasUpdatedAt !== false) {
+          batch.update(ref, { ...payload, updatedAt: serverTimestamp() });
+        } else {
+          batch.update(ref, payload);
+        }
+      } else {
+        const timestamps: Record<string, unknown> = { createdAt: serverTimestamp() };
+        if (optionsArg?.hasUpdatedAt !== false) {
+          timestamps.updatedAt = serverTimestamp();
+        }
+        batch.set(ref, { ...payload, ...timestamps });
+      }
+      opCount++;
+      await flushIfNeeded();
+    };
+
+    await upsert('internship_programs', SQL_COURSE_PROGRAM_ID, {
+      title: 'SQL for Data Analytics (Beginner to Advanced · 8 Modules)',
+      description:
+        'Complete 2-week (14-day) hands-on SQL Data Analyst track covering Relational Schemas, WHERE & NULLs, GROUP BY & CASE, Multi-Table Joins, Subqueries & CTEs, Window Functions, Data QA, and Analytical Views.',
+      durationWeeks: 2,
+      organizationName: 'DataCraft Analytics Academy',
+      authorizedSignatory: 'Priti Gaikwad, Lead Analytics Director',
+      isActive: true,
+    });
+
+    for (const mod of SQL_COURSE_MODULES) {
+      await upsert('modules', mod.id, {
+        programId: mod.programId,
+        weekNumber: mod.weekNumber,
+        title: mod.title.slice(0, 180),
+        description: mod.description.slice(0, 2500),
+        objectives: mod.objectives.slice(0, 20),
+        practicalExercise: mod.practicalExercise.slice(0, 2500),
+        orderIndex: mod.orderIndex,
+        isPublished: mod.isPublished,
+      });
+    }
+
+    for (const les of SQL_COURSE_LESSONS) {
+      await upsert('lessons', les.id, {
+        moduleId: les.moduleId,
+        weekNumber: les.weekNumber,
+        title: les.title.slice(0, 180),
+        summary: les.summary.slice(0, 1000),
+        content: les.content.slice(0, 15000),
+        videoUrl: '',
+        durationMinutes: les.durationMinutes || 35,
+        orderIndex: les.orderIndex || 1,
+        isPublished: les.isPublished,
+      });
+    }
+
+    for (const res of SQL_COURSE_RESOURCES) {
+      await upsert(
+        'lesson_resources',
+        res.id,
+        {
+          lessonId: res.lessonId || '',
+          moduleId: res.moduleId,
+          title: res.title.slice(0, 180),
+          resourceType: res.resourceType,
+          fileUrl: res.fileUrl.slice(0, 600),
+          fileName: res.fileName.slice(0, 200),
+          isPublished: res.isPublished,
+        },
+        { hasUpdatedAt: false }
+      );
+    }
+
+    for (const a of SQL_COURSE_ASSIGNMENTS) {
+      await upsert('assignments', a.id, {
+        title: a.title.slice(0, 180),
+        instructions: a.instructions.slice(0, 6000),
+        moduleId: a.moduleId,
+        weekNumber: a.weekNumber,
+        dueDate: a.dueDate.slice(0, 40),
+        maxMarks: a.maxMarks,
+        tasks: a.tasks.slice(0, 25),
+        submissionsEnabled: a.submissionsEnabled,
+        assignedToAll: a.assignedToAll,
+        assignedStudentUids: a.assignedStudentUids.slice(0, 200),
+        isPublished: a.isPublished,
+      });
+    }
+
+    for (const af of SQL_COURSE_ASSIGNMENT_FILES) {
+      await upsert(
+        'assignment_files',
+        af.id,
+        {
+          assignmentId: af.assignmentId,
+          title: af.title.slice(0, 180),
+          fileName: af.fileName.slice(0, 200),
+          fileType: af.fileType.slice(0, 80),
+          fileUrl: af.fileUrl.slice(0, 600),
+          fileSize: af.fileSize,
+          isPublished: af.isPublished,
+        },
+        { hasUpdatedAt: false }
+      );
+    }
+
+    for (const p of SQL_COURSE_PROJECTS) {
+      await upsert('projects', p.id, {
+        title: p.title.slice(0, 180),
+        description: p.description.slice(0, 3000),
+        tools: p.tools.slice(0, 12),
+        deliverables: p.deliverables.slice(0, 20),
+        datasetUrl: p.datasetUrl.slice(0, 600),
+        datasetName: p.datasetName.slice(0, 200),
+        dueDate: p.dueDate.slice(0, 40),
+        maxMarks: p.maxMarks,
+        isPublished: p.isPublished,
+      });
+    }
+
+    for (const qz of SQL_COURSE_QUIZZES) {
+      await upsert('quizzes', qz.id, {
+        title: qz.title.slice(0, 180),
+        description: qz.description.slice(0, 1500),
+        weekNumber: qz.weekNumber,
+        moduleId: qz.moduleId,
+        durationMinutes: qz.durationMinutes,
+        passingPercentage: qz.passingPercentage,
+        isPublished: qz.isPublished,
+      });
+    }
+
+    for (const qq of SQL_COURSE_QUESTIONS) {
+      await upsert(
+        'quiz_questions',
+        qq.id,
+        {
+          quizId: qq.quizId,
+          questionType: qq.questionType,
+          prompt: qq.prompt.slice(0, 1500),
+          options: qq.options.slice(0, 6),
+          correctIndex: qq.correctIndex,
+          explanation: qq.explanation.slice(0, 1500),
+          points: qq.points,
+          orderIndex: qq.orderIndex,
+          isPublished: qq.isPublished,
+        },
+        { hasUpdatedAt: false }
+      );
+    }
+
+    const metaSnap = await getDoc(sqlMetaRef);
+    if (metaSnap.exists()) {
+      batch.update(sqlMetaRef, {
+        seededAt: serverTimestamp(),
+        seededBy: callerUid,
+        version: 1,
+      });
+    } else {
+      batch.set(sqlMetaRef, {
+        seededAt: serverTimestamp(),
+        seededBy: callerUid,
+        version: 1,
+      });
+    }
+
+    await batch.commit();
+    return {
+      seeded: true,
+      message: '8-Module SQL Course (16 lessons, 8 quizzes, 4 assignments, 4 projects) synced to Firestore.',
+    };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, 'sql_course_seed_v1');
+  }
+}
+
+let inFlightStatisticsSeed: Promise<{ seeded: boolean; message: string }> | null = null;
+
+export async function seedStatisticsCourseCurriculum(
+  callerUid: string,
+  options?: { overwriteExisting?: boolean }
+): Promise<{ seeded: boolean; message: string }> {
+  if (inFlightStatisticsSeed && !options?.overwriteExisting) {
+    return inFlightStatisticsSeed;
+  }
+  const run = runStatisticsCourseSeed(callerUid, options);
+  if (!options?.overwriteExisting) {
+    inFlightStatisticsSeed = run;
+  }
+  try {
+    return await run;
+  } finally {
+    if (!options?.overwriteExisting) {
+      inFlightStatisticsSeed = null;
+    }
+  }
+}
+
+async function runStatisticsCourseSeed(
+  callerUid: string,
+  options?: { overwriteExisting?: boolean }
+): Promise<{ seeded: boolean; message: string }> {
+  const statsMetaRef = doc(db, 'system_meta', 'statistics_course_v1');
+  if (!options?.overwriteExisting) {
+    try {
+      const snap = await getDoc(statsMetaRef);
+      if (snap.exists()) {
+        return { seeded: false, message: '8-Module Statistics Course is already synced.' };
+      }
+    } catch {
+      // Proceed for admins if meta check was missing
+    }
+  }
+
+  try {
+    let batch = writeBatch(db);
+    let opCount = 0;
+
+    const flushIfNeeded = async () => {
+      if (opCount >= 380) {
+        await batch.commit();
+        batch = writeBatch(db);
+        opCount = 0;
+      }
+    };
+
+    const upsert = async (
+      colName: string,
+      docId: string,
+      payload: Record<string, unknown>,
+      optionsArg?: { hasUpdatedAt?: boolean }
+    ) => {
+      const ref = doc(db, colName, docId);
+      const snap = await getDoc(ref);
+      if (snap.exists()) {
+        if (optionsArg?.hasUpdatedAt !== false) {
+          batch.update(ref, { ...payload, updatedAt: serverTimestamp() });
+        } else {
+          batch.update(ref, payload);
+        }
+      } else {
+        const timestamps: Record<string, unknown> = { createdAt: serverTimestamp() };
+        if (optionsArg?.hasUpdatedAt !== false) {
+          timestamps.updatedAt = serverTimestamp();
+        }
+        batch.set(ref, { ...payload, ...timestamps });
+      }
+      opCount++;
+      await flushIfNeeded();
+    };
+
+    await upsert('internship_programs', STATISTICS_COURSE_PROGRAM_ID, {
+      title: 'Statistics for Data Analysts (Applied Inference · 8 Modules)',
+      description:
+        'Complete 2-week (14-day) hands-on Statistics track covering Descriptive Metrics, Tukey Outliers, Probability & Bayes, Normal Z-Scores, Confidence Intervals, A/B Hypothesis Testing, Pearson Correlation, and OLS Linear Regression.',
+      durationWeeks: 2,
+      organizationName: 'DataCraft Analytics Academy',
+      authorizedSignatory: 'Priti Gaikwad, Lead Analytics Director',
+      isActive: true,
+    });
+
+    for (const mod of STATISTICS_COURSE_MODULES) {
+      await upsert('modules', mod.id, {
+        programId: mod.programId,
+        weekNumber: mod.weekNumber,
+        title: mod.title.slice(0, 180),
+        description: mod.description.slice(0, 2500),
+        objectives: mod.objectives.slice(0, 20),
+        practicalExercise: mod.practicalExercise.slice(0, 2500),
+        orderIndex: mod.orderIndex,
+        isPublished: mod.isPublished,
+      });
+    }
+
+    for (const les of STATISTICS_COURSE_LESSONS) {
+      await upsert('lessons', les.id, {
+        moduleId: les.moduleId,
+        weekNumber: les.weekNumber,
+        title: les.title.slice(0, 180),
+        summary: les.summary.slice(0, 1000),
+        content: les.content.slice(0, 15000),
+        videoUrl: '',
+        durationMinutes: les.durationMinutes || 30,
+        orderIndex: les.orderIndex || 1,
+        isPublished: les.isPublished,
+      });
+    }
+
+    for (const res of STATISTICS_COURSE_RESOURCES) {
+      await upsert(
+        'lesson_resources',
+        res.id,
+        {
+          lessonId: res.lessonId || '',
+          moduleId: res.moduleId,
+          title: res.title.slice(0, 180),
+          resourceType: res.resourceType,
+          fileUrl: res.fileUrl.slice(0, 600),
+          fileName: res.fileName.slice(0, 200),
+          isPublished: res.isPublished,
+        },
+        { hasUpdatedAt: false }
+      );
+    }
+
+    for (const a of STATISTICS_COURSE_ASSIGNMENTS) {
+      await upsert('assignments', a.id, {
+        title: a.title.slice(0, 180),
+        instructions: a.instructions.slice(0, 6000),
+        moduleId: a.moduleId,
+        weekNumber: a.weekNumber,
+        dueDate: a.dueDate.slice(0, 40),
+        maxMarks: a.maxMarks,
+        tasks: a.tasks.slice(0, 25),
+        submissionsEnabled: a.submissionsEnabled,
+        assignedToAll: a.assignedToAll,
+        assignedStudentUids: a.assignedStudentUids.slice(0, 200),
+        isPublished: a.isPublished,
+      });
+    }
+
+    for (const af of STATISTICS_COURSE_ASSIGNMENT_FILES) {
+      await upsert(
+        'assignment_files',
+        af.id,
+        {
+          assignmentId: af.assignmentId,
+          title: af.title.slice(0, 180),
+          fileName: af.fileName.slice(0, 200),
+          fileType: af.fileType.slice(0, 80),
+          fileUrl: af.fileUrl.slice(0, 600),
+          fileSize: af.fileSize,
+          isPublished: af.isPublished,
+        },
+        { hasUpdatedAt: false }
+      );
+    }
+
+    for (const p of STATISTICS_COURSE_PROJECTS) {
+      await upsert('projects', p.id, {
+        title: p.title.slice(0, 180),
+        description: p.description.slice(0, 3000),
+        tools: p.tools.slice(0, 12),
+        deliverables: p.deliverables.slice(0, 20),
+        datasetUrl: p.datasetUrl.slice(0, 600),
+        datasetName: p.datasetName.slice(0, 200),
+        dueDate: p.dueDate.slice(0, 40),
+        maxMarks: p.maxMarks,
+        isPublished: p.isPublished,
+      });
+    }
+
+    for (const qz of STATISTICS_COURSE_QUIZZES) {
+      await upsert('quizzes', qz.id, {
+        title: qz.title.slice(0, 180),
+        description: qz.description.slice(0, 1500),
+        weekNumber: qz.weekNumber,
+        moduleId: qz.moduleId,
+        durationMinutes: qz.durationMinutes,
+        passingPercentage: qz.passingPercentage,
+        isPublished: qz.isPublished,
+      });
+    }
+
+    for (const qq of STATISTICS_COURSE_QUESTIONS) {
+      await upsert(
+        'quiz_questions',
+        qq.id,
+        {
+          quizId: qq.quizId,
+          questionType: qq.questionType,
+          prompt: qq.prompt.slice(0, 1500),
+          options: qq.options.slice(0, 6),
+          correctIndex: qq.correctIndex,
+          explanation: qq.explanation.slice(0, 1500),
+          points: qq.points,
+          orderIndex: qq.orderIndex,
+          isPublished: qq.isPublished,
+        },
+        { hasUpdatedAt: false }
+      );
+    }
+
+    const metaSnap = await getDoc(statsMetaRef);
+    if (metaSnap.exists()) {
+      batch.update(statsMetaRef, {
+        seededAt: serverTimestamp(),
+        seededBy: callerUid,
+        version: 1,
+      });
+    } else {
+      batch.set(statsMetaRef, {
+        seededAt: serverTimestamp(),
+        seededBy: callerUid,
+        version: 1,
+      });
+    }
+
+    await batch.commit();
+    return {
+      seeded: true,
+      message: '8-Module Statistics Course (16 lessons, 8 quizzes, 4 assignments, 4 projects) synced to Firestore.',
+    };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, 'statistics_course_seed_v1');
+  }
+}
+
+let inFlightTableauSeed: Promise<{ seeded: boolean; message: string }> | null = null;
+
+export async function seedTableauCourseCurriculum(
+  callerUid: string,
+  options?: { overwriteExisting?: boolean }
+): Promise<{ seeded: boolean; message: string }> {
+  if (inFlightTableauSeed && !options?.overwriteExisting) {
+    return inFlightTableauSeed;
+  }
+  const run = runTableauCourseSeed(callerUid, options);
+  if (!options?.overwriteExisting) {
+    inFlightTableauSeed = run;
+  }
+  try {
+    return await run;
+  } finally {
+    if (!options?.overwriteExisting) {
+      inFlightTableauSeed = null;
+    }
+  }
+}
+
+async function runTableauCourseSeed(
+  callerUid: string,
+  options?: { overwriteExisting?: boolean }
+): Promise<{ seeded: boolean; message: string }> {
+  const tabMetaRef = doc(db, 'system_meta', 'tableau_course_v1');
+  if (!options?.overwriteExisting) {
+    try {
+      const snap = await getDoc(tabMetaRef);
+      if (snap.exists()) {
+        return { seeded: false, message: '8-Module Tableau Course is already synced.' };
+      }
+    } catch {
+      // Proceed for admins if meta check was missing
+    }
+  }
+
+  try {
+    let batch = writeBatch(db);
+    let opCount = 0;
+
+    const flushIfNeeded = async () => {
+      if (opCount >= 380) {
+        await batch.commit();
+        batch = writeBatch(db);
+        opCount = 0;
+      }
+    };
+
+    const upsert = async (
+      colName: string,
+      docId: string,
+      payload: Record<string, unknown>,
+      optionsArg?: { hasUpdatedAt?: boolean }
+    ) => {
+      const ref = doc(db, colName, docId);
+      const snap = await getDoc(ref);
+      if (snap.exists()) {
+        if (optionsArg?.hasUpdatedAt !== false) {
+          batch.update(ref, { ...payload, updatedAt: serverTimestamp() });
+        } else {
+          batch.update(ref, payload);
+        }
+      } else {
+        const timestamps: Record<string, unknown> = { createdAt: serverTimestamp() };
+        if (optionsArg?.hasUpdatedAt !== false) {
+          timestamps.updatedAt = serverTimestamp();
+        }
+        batch.set(ref, { ...payload, ...timestamps });
+      }
+      opCount++;
+      await flushIfNeeded();
+    };
+
+    await upsert('internship_programs', TABLEAU_COURSE_PROGRAM_ID, {
+      title: 'Tableau Visual Analytics Track (Beginner to Advanced · 8 Modules)',
+      description:
+        'Complete 2-week (14-day) hands-on Tableau Data Analyst course covering Blue vs. Green Pills, Relationships, Dual-Axis Charts, Context Filters, FIXED/INCLUDE LODs, What-If Parameters, and Executive Stories.',
+      durationWeeks: 2,
+      organizationName: 'DataCraft Analytics Academy',
+      authorizedSignatory: 'Priti Gaikwad, Lead Analytics Director',
+      isActive: true,
+    });
+
+    for (const mod of TABLEAU_COURSE_MODULES) {
+      await upsert('modules', mod.id, {
+        programId: mod.programId,
+        weekNumber: mod.weekNumber,
+        title: mod.title.slice(0, 180),
+        description: mod.description.slice(0, 2500),
+        objectives: mod.objectives.slice(0, 20),
+        practicalExercise: mod.practicalExercise.slice(0, 2500),
+        orderIndex: mod.orderIndex,
+        isPublished: mod.isPublished,
+      });
+    }
+
+    for (const les of TABLEAU_COURSE_LESSONS) {
+      await upsert('lessons', les.id, {
+        moduleId: les.moduleId,
+        weekNumber: les.weekNumber,
+        title: les.title.slice(0, 180),
+        summary: les.summary.slice(0, 1000),
+        content: les.content.slice(0, 15000),
+        videoUrl: '',
+        durationMinutes: les.durationMinutes || 30,
+        orderIndex: les.orderIndex || 1,
+        isPublished: les.isPublished,
+      });
+    }
+
+    for (const res of TABLEAU_COURSE_RESOURCES) {
+      await upsert(
+        'lesson_resources',
+        res.id,
+        {
+          lessonId: res.lessonId || '',
+          moduleId: res.moduleId,
+          title: res.title.slice(0, 180),
+          resourceType: res.resourceType,
+          fileUrl: res.fileUrl.slice(0, 600),
+          fileName: res.fileName.slice(0, 200),
+          isPublished: res.isPublished,
+        },
+        { hasUpdatedAt: false }
+      );
+    }
+
+    for (const a of TABLEAU_COURSE_ASSIGNMENTS) {
+      await upsert('assignments', a.id, {
+        title: a.title.slice(0, 180),
+        instructions: a.instructions.slice(0, 6000),
+        moduleId: a.moduleId,
+        weekNumber: a.weekNumber,
+        dueDate: a.dueDate.slice(0, 40),
+        maxMarks: a.maxMarks,
+        tasks: a.tasks.slice(0, 25),
+        submissionsEnabled: a.submissionsEnabled,
+        assignedToAll: a.assignedToAll,
+        assignedStudentUids: a.assignedStudentUids.slice(0, 200),
+        isPublished: a.isPublished,
+      });
+    }
+
+    for (const af of TABLEAU_COURSE_ASSIGNMENT_FILES) {
+      await upsert(
+        'assignment_files',
+        af.id,
+        {
+          assignmentId: af.assignmentId,
+          title: af.title.slice(0, 180),
+          fileName: af.fileName.slice(0, 200),
+          fileType: af.fileType.slice(0, 80),
+          fileUrl: af.fileUrl.slice(0, 600),
+          fileSize: af.fileSize,
+          isPublished: af.isPublished,
+        },
+        { hasUpdatedAt: false }
+      );
+    }
+
+    for (const p of TABLEAU_COURSE_PROJECTS) {
+      await upsert('projects', p.id, {
+        title: p.title.slice(0, 180),
+        description: p.description.slice(0, 3000),
+        tools: p.tools.slice(0, 12),
+        deliverables: p.deliverables.slice(0, 20),
+        datasetUrl: p.datasetUrl.slice(0, 600),
+        datasetName: p.datasetName.slice(0, 200),
+        dueDate: p.dueDate.slice(0, 40),
+        maxMarks: p.maxMarks,
+        isPublished: p.isPublished,
+      });
+    }
+
+    for (const qz of TABLEAU_COURSE_QUIZZES) {
+      await upsert('quizzes', qz.id, {
+        title: qz.title.slice(0, 180),
+        description: qz.description.slice(0, 1500),
+        weekNumber: qz.weekNumber,
+        moduleId: qz.moduleId,
+        durationMinutes: qz.durationMinutes,
+        passingPercentage: qz.passingPercentage,
+        isPublished: qz.isPublished,
+      });
+    }
+
+    for (const qq of TABLEAU_COURSE_QUESTIONS) {
+      await upsert(
+        'quiz_questions',
+        qq.id,
+        {
+          quizId: qq.quizId,
+          questionType: qq.questionType,
+          prompt: qq.prompt.slice(0, 1500),
+          options: qq.options.slice(0, 6),
+          correctIndex: qq.correctIndex,
+          explanation: qq.explanation.slice(0, 1500),
+          points: qq.points,
+          orderIndex: qq.orderIndex,
+          isPublished: qq.isPublished,
+        },
+        { hasUpdatedAt: false }
+      );
+    }
+
+    const metaSnap = await getDoc(tabMetaRef);
+    if (metaSnap.exists()) {
+      batch.update(tabMetaRef, {
+        seededAt: serverTimestamp(),
+        seededBy: callerUid,
+        version: 1,
+      });
+    } else {
+      batch.set(tabMetaRef, {
+        seededAt: serverTimestamp(),
+        seededBy: callerUid,
+        version: 1,
+      });
+    }
+
+    await batch.commit();
+    return {
+      seeded: true,
+      message: '8-Module Tableau Course (16 lessons, 8 quizzes, 4 assignments, 4 projects) synced to Firestore.',
+    };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, 'tableau_course_seed_v1');
   }
 }

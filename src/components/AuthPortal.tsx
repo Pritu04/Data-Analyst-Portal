@@ -38,6 +38,7 @@ export function AuthPortal({ onOpenVerify, resetOobCode }: AuthPortalProps) {
   const [errorMsg, setErrorMsg] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
   const [providerHelpNeeded, setProviderHelpNeeded] = useState(false);
+  const [domainHelpNeeded, setDomainHelpNeeded] = useState(false);
 
   // Login / Reset state
   const [email, setEmail] = useState('');
@@ -73,7 +74,8 @@ export function AuthPortal({ onOpenVerify, resetOobCode }: AuthPortalProps) {
       return 'Sign-in popup was blocked by your browser. Please allow popups for this site and try again.';
     }
     if (raw.includes('auth/unauthorized-domain')) {
-      return `Domain "${window.location.hostname}" is not yet authorized in Firebase Authentication. Add it under Firebase Console → Authentication → Settings → Authorized domains.`;
+      setDomainHelpNeeded(true);
+      return `Domain "${window.location.hostname}" is not yet authorized in Firebase Authentication for project "${firebaseConfig.projectId}".`;
     }
     return raw;
   };
@@ -169,6 +171,8 @@ export function AuthPortal({ onOpenVerify, resetOobCode }: AuthPortalProps) {
   const handleGoogleSignIn = async (role: 'student' | 'admin') => {
     setErrorMsg('');
     setSuccessMsg('');
+    setProviderHelpNeeded(false);
+    setDomainHelpNeeded(false);
     try {
       await loginWithGoogle(role);
     } catch (err) {
@@ -325,6 +329,35 @@ export function AuthPortal({ onOpenVerify, resetOobCode }: AuthPortalProps) {
             {errorMsg && (
               <div className="mb-5 p-3.5 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-700 leading-relaxed">
                 {errorMsg}
+              </div>
+            )}
+
+            {domainHelpNeeded && (
+              <div className="mb-5 p-3.5 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-950 leading-relaxed space-y-1.5">
+                <p className="font-semibold">How to fix Unauthorized Domain:</p>
+                <ol className="list-decimal pl-4 space-y-1">
+                  <li>
+                    Open{' '}
+                    <a
+                      href={`https://console.firebase.google.com/project/${firebaseConfig.projectId}/authentication/settings`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="underline font-medium text-amber-900"
+                    >
+                      Firebase Console → Authentication → Settings
+                    </a>{' '}
+                    for project <span className="font-mono">{firebaseConfig.projectId}</span> (using the project owner account).
+                  </li>
+                  <li>
+                    Under <strong>Authorized domains</strong>, click <strong>Add domain</strong> and paste:{' '}
+                    <span className="font-mono break-all select-all bg-white/80 px-1 py-0.5 rounded border border-amber-200">
+                      {window.location.hostname}
+                    </span>
+                  </li>
+                  <li>
+                    Or ask the AI assistant to <strong>create a new Firebase project</strong> under your current account.
+                  </li>
+                </ol>
               </div>
             )}
 

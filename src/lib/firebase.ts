@@ -9,7 +9,17 @@ export const auth = getAuth(app);
 export const googleAuthProvider = new GoogleAuthProvider();
 googleAuthProvider.setCustomParameters({ prompt: 'select_account' });
 
-export const BOOTSTRAPPED_ADMIN_EMAIL = 'pritigaikwad04121992@gmail.com';
+export const BOOTSTRAPPED_ADMIN_EMAIL = 'erpritigaikwad04@gmail.com';
+export const BOOTSTRAPPED_ADMIN_EMAILS = [
+  'erpritigaikwad04@gmail.com',
+  'pritigaikwad04121992@gmail.com',
+];
+
+export function isBootstrappedAdminEmail(email?: string | null): boolean {
+  if (!email) return false;
+  const normalized = email.trim().toLowerCase();
+  return BOOTSTRAPPED_ADMIN_EMAILS.some((e) => e.toLowerCase() === normalized);
+}
 
 async function testConnection() {
   try {

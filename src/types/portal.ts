@@ -264,3 +264,15 @@ export interface Certificate {
   issuedByUid: string;
   issuedAt?: unknown;
 }
+
+export interface LeaderboardEntry {
+  id: string;
+  studentUid: string;
+  displayName: string;
+  completedLessons: number;
+  evaluatedAssignments: number;
+  totalAssignmentMarks: number;
+  avgAssignmentScore: number;
+  isActive: boolean;
+  updatedAt?: unknown;
+}

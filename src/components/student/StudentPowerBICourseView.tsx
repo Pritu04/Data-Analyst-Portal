@@ -12,14 +12,12 @@ import {
   Clock,
   Database,
   Download,
-  ExternalLink,
   FileText,
   FileUp,
   Filter,
   FolderKanban,
   GitBranch,
   Layers,
-  PlayCircle,
   RotateCcw,
   Shield,
   Target,
@@ -326,48 +324,6 @@ const DAX_PRESETS: DaxPreset[] = [
   },
 ];
 
-function parseVideoEmbed(rawUrl: string): {
-  kind: 'iframe' | 'video' | 'none';
-  src: string;
-} {
-  const url = (rawUrl || '').trim();
-  if (!url) return { kind: 'none', src: '' };
-
-  if (/\.(mp4|webm|ogg)(\?.*)?$/i.test(url)) {
-    return { kind: 'video', src: url };
-  }
-
-  try {
-    const parsed = new URL(url);
-    const host = parsed.hostname.toLowerCase();
-    if (host.includes('youtube.com')) {
-      if (parsed.pathname.startsWith('/embed/')) {
-        return { kind: 'iframe', src: url };
-      }
-      const v = parsed.searchParams.get('v');
-      if (v) {
-        return { kind: 'iframe', src: `https://www.youtube.com/embed/${v}` };
-      }
-    }
-    if (host === 'youtu.be') {
-      const id = parsed.pathname.replace(/^\//, '');
-      if (id) {
-        return { kind: 'iframe', src: `https://www.youtube.com/embed/${id}` };
-      }
-    }
-    if (host.includes('vimeo.com')) {
-      const id = parsed.pathname.split('/').filter(Boolean).pop();
-      if (id && /^\d+$/.test(id)) {
-        return { kind: 'iframe', src: `https://player.vimeo.com/video/${id}` };
-      }
-    }
-  } catch {
-    return { kind: 'none', src: '' };
-  }
-
-  return { kind: 'none', src: '' };
-}
-
 function getDefaultLabModeForModule(moduleId: string): LabMode {
   if (moduleId === 'pbi_mod_01' || moduleId === 'pbi_mod_02' || moduleId === 'pbi_mod_03') {
     return 'power_query';
@@ -635,22 +591,9 @@ export function StudentPowerBICourseView({
       : 0;
 
   const moduleResources = useMemo(
-    () => resources.filter((r) => r.moduleId === activeModule?.id),
+    () => resources.filter((r) => r.moduleId === activeModule?.id && r.resourceType !== 'Video'),
     [resources, activeModule]
   );
-
-  const activeVideoUrl = useMemo(() => {
-    if (activeLesson?.videoUrl) return activeLesson.videoUrl;
-    const resVid = moduleResources.find(
-      (r) =>
-        r.resourceType === 'Video' &&
-        (!r.lessonId || r.lessonId === activeLesson?.id) &&
-        r.fileUrl
-    );
-    return resVid?.fileUrl || '';
-  }, [activeLesson, moduleResources]);
-
-  const parsedVideo = parseVideoEmbed(activeVideoUrl);
 
   const linkedQuiz = useMemo(() => {
     if (!activeModule) return undefined;
@@ -1334,7 +1277,7 @@ export function StudentPowerBICourseView({
               <div className="pt-3 border-t border-slate-100 flex flex-wrap gap-2">
                 {(
                   [
-                    { id: 'tutorial', label: 'Video & Written Tutorial', icon: BookOpen },
+                    { id: 'tutorial', label: 'Written Tutorial', icon: BookOpen },
                     { id: 'lab', label: 'Power Query, DAX & BI Lab', icon: BarChart2 },
                     {
                       id: 'quiz',
@@ -1369,52 +1312,9 @@ export function StudentPowerBICourseView({
               </div>
             </section>
 
-            {/* TAB 1: Video Lesson + Written Tutorial + Downloadable Materials */}
+            {/* TAB 1: Written Tutorial + Downloadable Materials */}
             {activeTab === 'tutorial' && (
               <div className="space-y-6">
-                <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                      <PlayCircle className="w-4 h-4 text-amber-600" />
-                      Video Lesson
-                    </h3>
-                    {activeVideoUrl && (
-                      <a
-                        href={activeVideoUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 text-xs font-medium text-blue-600 hover:underline"
-                      >
-                        Open Video Link
-                        <ExternalLink className="w-3.5 h-3.5" />
-                      </a>
-                    )}
-                  </div>
-
-                  {parsedVideo.kind === 'iframe' ? (
-                    <div className="aspect-video w-full overflow-hidden rounded-lg border border-slate-200 bg-slate-900">
-                      <iframe
-                        src={parsedVideo.src}
-                        title={activeLesson?.title || activeModule.title}
-                        className="w-full h-full"
-                        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                        allowFullScreen
-                      />
-                    </div>
-                  ) : parsedVideo.kind === 'video' ? (
-                    <video
-                      src={parsedVideo.src}
-                      controls
-                      className="w-full max-h-[420px] rounded-lg border border-slate-200 bg-slate-900"
-                    />
-                  ) : (
-                    <div className="p-4 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-600">
-                      No external video link attached to this lesson yet. Follow the detailed
-                      written tutorial and interactive Power BI Lab below.
-                    </div>
-                  )}
-                </section>
-
                 {activeLesson && (
                   <section className="bg-white border border-slate-200 rounded-xl p-6 sm:p-8">
                     <LessonMarkdownRenderer content={activeLesson.content} />

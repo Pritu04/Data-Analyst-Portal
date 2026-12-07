@@ -330,6 +330,22 @@
         "issuedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["certificateId", "studentUid", "studentName", "internshipTitle", "duration", "completionDate", "organizationName", "authorizedSignatory", "verificationUrl", "status", "issuedByUid", "issuedAt"]
+    },
+    "LeaderboardEntry": {
+      "title": "LeaderboardEntry",
+      "description": "PII-free student achievement summary for the cohort Top Students leaderboard.",
+      "type": "object",
+      "properties": {
+        "studentUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "completedLessons": { "type": "number" },
+        "evaluatedAssignments": { "type": "number" },
+        "totalAssignmentMarks": { "type": "number" },
+        "avgAssignmentScore": { "type": "number" },
+        "isActive": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["studentUid", "displayName", "completedLessons", "evaluatedAssignments", "totalAssignmentMarks", "avgAssignmentScore", "isActive", "updatedAt"]
     }
   },
   "firestore": {
@@ -408,6 +424,10 @@
     "/certificates/{certificateId}": {
       "schema": { "$ref": "Certificate" },
       "description": "Issued completion certificates verifiable by ID."
+    },
+    "/leaderboard/{studentUid}": {
+      "schema": { "$ref": "LeaderboardEntry" },
+      "description": "Public cohort leaderboard summaries ranked by completed lessons and assignment scores."
     }
   }
 }

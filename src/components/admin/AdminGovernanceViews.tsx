@@ -530,10 +530,10 @@ export function AdminSettingsView({
       <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
         <h2 className="text-lg font-bold text-slate-900">Curriculum & Portal Controls</h2>
         <p className="text-sm text-slate-600 leading-relaxed">
-          Initialize or synchronize the 10-module Data Analyst track, the 8-module Excel Training
-          Course, and the 8-module Power BI Course (lessons with video links, written tutorials,
-          interactive labs, module MCQ quizzes, practical assignments, portfolio projects, and
-          downloadable CSV datasets).
+          Initialize or synchronize the 8-module Excel, SQL, Statistics, Power BI, Tableau, and
+          Python tracks along with the core Data Analyst track (written tutorials, interactive
+          labs, module MCQ quizzes, practical assignments, portfolio projects, and downloadable CSV
+          datasets).
         </p>
 
         {statusMsg && (
@@ -551,7 +551,7 @@ export function AdminSettingsView({
           <RefreshCw className={`w-4 h-4 ${running ? 'animate-spin' : ''}`} />
           {running
             ? 'Synchronizing...'
-            : 'Sync Core Track, Excel & Power BI Courses'}
+            : 'Sync All Data Analyst Tracks & Datasets'}
         </button>
       </div>
     </div>

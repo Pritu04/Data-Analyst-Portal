@@ -118,4 +118,13 @@ export const DIRTY_DOZEN_TESTS: SecurityTestVector[] = [
     expectedOutcome: 'PERMISSION_DENIED',
     enforcedBy: 'incoming().completedAt == request.time',
   },
+  {
+    id: 'DD-13-leaderboard-score-spoofing',
+    collection: 'leaderboard',
+    operation: 'update',
+    actor: 'student',
+    payload: { avgAssignmentScore: 100, evaluatedAssignments: 10 },
+    expectedOutcome: 'PERMISSION_DENIED',
+    enforcedBy: "affectedKeys().hasOnly(['displayName', 'completedLessons', 'updatedAt'])",
+  },
 ];

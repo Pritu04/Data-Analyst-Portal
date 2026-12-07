@@ -23,7 +23,7 @@ export function AdminProjectsView({
   ) => Promise<void>;
   onDeleteProject: (id: string) => Promise<void>;
 }) {
-  const [trackFilter, setTrackFilter] = useState<'all' | 'excel' | 'powerbi' | 'core'>('all');
+  const [trackFilter, setTrackFilter] = useState<'all' | 'excel' | 'sql' | 'stats' | 'powerbi' | 'tableau' | 'python' | 'core'>('all');
   const [editingId, setEditingId] = useState<string | undefined>(undefined);
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
@@ -37,10 +37,18 @@ export function AdminProjectsView({
 
   const visibleProjects = projects.filter((p) => {
     const isExcel = p.id.startsWith('proj_excel_');
+    const isSql = p.id.startsWith('proj_sql_');
+    const isStats = p.id.startsWith('proj_stats_');
     const isPbi = p.id.startsWith('proj_pbi_');
+    const isTab = p.id.startsWith('proj_tab_');
+    const isPy = p.id.startsWith('proj_py_');
     if (trackFilter === 'excel') return isExcel;
+    if (trackFilter === 'sql') return isSql;
+    if (trackFilter === 'stats') return isStats;
     if (trackFilter === 'powerbi') return isPbi;
-    if (trackFilter === 'core') return !isExcel && !isPbi;
+    if (trackFilter === 'tableau') return isTab;
+    if (trackFilter === 'python') return isPy;
+    if (trackFilter === 'core') return !isExcel && !isSql && !isStats && !isPbi && !isTab && !isPy;
     return true;
   });
 
@@ -112,18 +120,34 @@ export function AdminProjectsView({
       <div className="inline-flex flex-wrap p-1 bg-slate-100 border border-slate-200 rounded-lg">
         {(
           [
-            { id: 'all', label: `All Projects (${projects.length})` },
+            { id: 'all', label: `All (${projects.length})` },
             {
               id: 'excel',
-              label: `Excel Course (${projects.filter((p) => p.id.startsWith('proj_excel_')).length})`,
+              label: `Excel (${projects.filter((p) => p.id.startsWith('proj_excel_')).length})`,
+            },
+            {
+              id: 'sql',
+              label: `SQL (${projects.filter((p) => p.id.startsWith('proj_sql_')).length})`,
+            },
+            {
+              id: 'stats',
+              label: `Statistics (${projects.filter((p) => p.id.startsWith('proj_stats_')).length})`,
             },
             {
               id: 'powerbi',
-              label: `Power BI Course (${projects.filter((p) => p.id.startsWith('proj_pbi_')).length})`,
+              label: `Power BI (${projects.filter((p) => p.id.startsWith('proj_pbi_')).length})`,
+            },
+            {
+              id: 'tableau',
+              label: `Tableau (${projects.filter((p) => p.id.startsWith('proj_tab_')).length})`,
+            },
+            {
+              id: 'python',
+              label: `Python (${projects.filter((p) => p.id.startsWith('proj_py_')).length})`,
             },
             {
               id: 'core',
-              label: `Core Track (${projects.filter((p) => !p.id.startsWith('proj_excel_') && !p.id.startsWith('proj_pbi_')).length})`,
+              label: `Core (${projects.filter((p) => !p.id.startsWith('proj_excel_') && !p.id.startsWith('proj_sql_') && !p.id.startsWith('proj_stats_') && !p.id.startsWith('proj_pbi_') && !p.id.startsWith('proj_tab_') && !p.id.startsWith('proj_py_')).length})`,
             },
           ] as const
         ).map((tab) => (
@@ -274,7 +298,7 @@ export function AdminProjectsView({
           <span>{datasetFile ? datasetFile.name : 'Upload Project Dataset (Optional)'}</span>
           <input
             type="file"
-            accept=".csv,.xlsx,.xls,.sql,.pdf,.json,.txt"
+            accept=".csv,.xlsx,.xls,.sql,.py,.pdf,.twb,.twbx,.json,.txt"
             className="hidden"
             onChange={(e) => setDatasetFile(e.target.files?.[0] || null)}
           />
@@ -325,7 +349,7 @@ export function AdminAssessmentsView({
   ) => Promise<void>;
   onDeleteQuestion: (id: string) => Promise<void>;
 }) {
-  const [trackFilter, setTrackFilter] = useState<'all' | 'excel' | 'powerbi' | 'core'>('all');
+  const [trackFilter, setTrackFilter] = useState<'all' | 'excel' | 'sql' | 'stats' | 'powerbi' | 'tableau' | 'python' | 'core'>('all');
   const [selectedQuizId, setSelectedQuizId] = useState<string>(quizzes[0]?.id || '');
 
   // Quiz form state
@@ -348,13 +372,26 @@ export function AdminAssessmentsView({
 
   const isExcelQuiz = (qz: Quiz) =>
     qz.id.startsWith('excel_quiz_') || qz.moduleId.startsWith('excel_mod_');
+  const isSqlQuiz = (qz: Quiz) =>
+    qz.id.startsWith('sql_quiz_') || qz.moduleId.startsWith('sql_mod_');
+  const isStatsQuiz = (qz: Quiz) =>
+    qz.id.startsWith('stats_quiz_') || qz.moduleId.startsWith('stats_mod_');
   const isPbiQuiz = (qz: Quiz) =>
     qz.id.startsWith('pbi_quiz_') || qz.moduleId.startsWith('pbi_mod_');
+  const isTabQuiz = (qz: Quiz) =>
+    qz.id.startsWith('tab_quiz_') || qz.moduleId.startsWith('tab_mod_');
+  const isPyQuiz = (qz: Quiz) =>
+    qz.id.startsWith('py_quiz_') || qz.moduleId.startsWith('py_mod_');
 
   const visibleQuizzes = quizzes.filter((qz) => {
     if (trackFilter === 'excel') return isExcelQuiz(qz);
+    if (trackFilter === 'sql') return isSqlQuiz(qz);
+    if (trackFilter === 'stats') return isStatsQuiz(qz);
     if (trackFilter === 'powerbi') return isPbiQuiz(qz);
-    if (trackFilter === 'core') return !isExcelQuiz(qz) && !isPbiQuiz(qz);
+    if (trackFilter === 'tableau') return isTabQuiz(qz);
+    if (trackFilter === 'python') return isPyQuiz(qz);
+    if (trackFilter === 'core')
+      return !isExcelQuiz(qz) && !isSqlQuiz(qz) && !isStatsQuiz(qz) && !isPbiQuiz(qz) && !isTabQuiz(qz) && !isPyQuiz(qz);
     return true;
   });
 
@@ -421,18 +458,34 @@ export function AdminAssessmentsView({
       <div className="inline-flex flex-wrap p-1 bg-slate-100 border border-slate-200 rounded-lg">
         {(
           [
-            { id: 'all', label: `All Quizzes (${quizzes.length})` },
+            { id: 'all', label: `All (${quizzes.length})` },
             {
               id: 'excel',
-              label: `Excel Course (${quizzes.filter(isExcelQuiz).length})`,
+              label: `Excel (${quizzes.filter(isExcelQuiz).length})`,
+            },
+            {
+              id: 'sql',
+              label: `SQL (${quizzes.filter(isSqlQuiz).length})`,
+            },
+            {
+              id: 'stats',
+              label: `Statistics (${quizzes.filter(isStatsQuiz).length})`,
             },
             {
               id: 'powerbi',
-              label: `Power BI Course (${quizzes.filter(isPbiQuiz).length})`,
+              label: `Power BI (${quizzes.filter(isPbiQuiz).length})`,
+            },
+            {
+              id: 'tableau',
+              label: `Tableau (${quizzes.filter(isTabQuiz).length})`,
+            },
+            {
+              id: 'python',
+              label: `Python (${quizzes.filter(isPyQuiz).length})`,
             },
             {
               id: 'core',
-              label: `Core Track (${quizzes.filter((q) => !isExcelQuiz(q) && !isPbiQuiz(q)).length})`,
+              label: `Core (${quizzes.filter((q) => !isExcelQuiz(q) && !isSqlQuiz(q) && !isStatsQuiz(q) && !isPbiQuiz(q) && !isTabQuiz(q) && !isPyQuiz(q)).length})`,
             },
           ] as const
         ).map((tab) => (
@@ -471,7 +524,20 @@ export function AdminAssessmentsView({
                   className="text-left flex-1 min-w-0"
                 >
                   <div className="text-xs font-mono text-slate-500">
-                    {isExcelQuiz(qz) ? 'Excel' : isPbiQuiz(qz) ? 'Power BI' : 'Core'} Module{' '}
+                    {isExcelQuiz(qz)
+                      ? 'Excel'
+                      : isSqlQuiz(qz)
+                        ? 'SQL'
+                        : isStatsQuiz(qz)
+                          ? 'Statistics'
+                          : isPbiQuiz(qz)
+                            ? 'Power BI'
+                            : isTabQuiz(qz)
+                              ? 'Tableau'
+                              : isPyQuiz(qz)
+                                ? 'Python'
+                                : 'Core'}{' '}
+                    Module{' '}
                     {qz.weekNumber} · {qz.durationMinutes} mins · Pass {qz.passingPercentage}%
                   </div>
                   <div className="text-sm font-semibold text-slate-900 truncate">{qz.title}</div>
@@ -532,9 +598,17 @@ export function AdminAssessmentsView({
                   <option key={m.id} value={m.id}>
                     {m.id.startsWith('excel_mod_')
                       ? '[Excel] '
-                      : m.id.startsWith('pbi_mod_')
-                        ? '[Power BI] '
-                        : '[Core] '}
+                      : m.id.startsWith('sql_mod_')
+                        ? '[SQL] '
+                        : m.id.startsWith('stats_mod_')
+                          ? '[Statistics] '
+                          : m.id.startsWith('pbi_mod_')
+                            ? '[Power BI] '
+                            : m.id.startsWith('tab_mod_')
+                              ? '[Tableau] '
+                              : m.id.startsWith('py_mod_')
+                                ? '[Python] '
+                                : '[Core] '}
                     {m.title}
                   </option>
                 ))}

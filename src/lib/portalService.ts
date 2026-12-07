@@ -22,6 +22,7 @@ import {
   Enrollment,
   Evaluation,
   InternshipProgram,
+  LeaderboardEntry,
   Lesson,
   LessonProgress,
   LessonResource,
@@ -57,6 +58,50 @@ import {
   POWERBI_COURSE_QUIZZES,
   POWERBI_COURSE_RESOURCES,
 } from './powerBICourseData';
+import {
+  PYTHON_COURSE_ASSIGNMENTS,
+  PYTHON_COURSE_ASSIGNMENT_FILES,
+  PYTHON_COURSE_LESSONS,
+  PYTHON_COURSE_MODULES,
+  PYTHON_COURSE_PROGRAM_ID,
+  PYTHON_COURSE_PROJECTS,
+  PYTHON_COURSE_QUESTIONS,
+  PYTHON_COURSE_QUIZZES,
+  PYTHON_COURSE_RESOURCES,
+} from './pythonCourseData';
+import {
+  SQL_COURSE_ASSIGNMENTS,
+  SQL_COURSE_ASSIGNMENT_FILES,
+  SQL_COURSE_LESSONS,
+  SQL_COURSE_MODULES,
+  SQL_COURSE_PROGRAM_ID,
+  SQL_COURSE_PROJECTS,
+  SQL_COURSE_QUESTIONS,
+  SQL_COURSE_QUIZZES,
+  SQL_COURSE_RESOURCES,
+} from './sqlCourseData';
+import {
+  STATISTICS_COURSE_ASSIGNMENTS,
+  STATISTICS_COURSE_ASSIGNMENT_FILES,
+  STATISTICS_COURSE_LESSONS,
+  STATISTICS_COURSE_MODULES,
+  STATISTICS_COURSE_PROGRAM_ID,
+  STATISTICS_COURSE_PROJECTS,
+  STATISTICS_COURSE_QUESTIONS,
+  STATISTICS_COURSE_QUIZZES,
+  STATISTICS_COURSE_RESOURCES,
+} from './statisticsCourseData';
+import {
+  TABLEAU_COURSE_ASSIGNMENTS,
+  TABLEAU_COURSE_ASSIGNMENT_FILES,
+  TABLEAU_COURSE_LESSONS,
+  TABLEAU_COURSE_MODULES,
+  TABLEAU_COURSE_PROGRAM_ID,
+  TABLEAU_COURSE_PROJECTS,
+  TABLEAU_COURSE_QUESTIONS,
+  TABLEAU_COURSE_QUIZZES,
+  TABLEAU_COURSE_RESOURCES,
+} from './tableauCourseData';
 
 export function makeSafeId(prefix: string): string {
   const rand = Math.random().toString(36).slice(2, 8);
@@ -197,15 +242,24 @@ export async function updateStudentProfileDetails(
   const rawYear = Number(updates.graduationYear);
   const graduationYear =
     Number.isFinite(rawYear) && rawYear >= 2000 && rawYear <= 2040 ? Math.round(rawYear) : 2026;
+  const cleanName = normalizeBoundedString(updates.fullName, 2, 120, 'Intern Candidate');
   try {
     await updateDoc(doc(db, 'profiles', uid), {
-      fullName: normalizeBoundedString(updates.fullName, 2, 120, 'Intern Candidate'),
+      fullName: cleanName,
       phoneNumber: normalizeBoundedString(updates.phoneNumber, 5, 30, 'Not provided'),
       collegeName: normalizeBoundedString(updates.collegeName, 2, 160, 'Partner University'),
       degree: normalizeBoundedString(updates.degree, 2, 120, 'B.Tech / B.Sc'),
       graduationYear,
       updatedAt: serverTimestamp(),
     });
+    const lbRef = doc(db, 'leaderboard', uid);
+    const lbSnap = await getDoc(lbRef);
+    if (lbSnap.exists() && lbSnap.data()?.displayName !== cleanName) {
+      await updateDoc(lbRef, {
+        displayName: cleanName,
+        updatedAt: serverTimestamp(),
+      });
+    }
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `profiles/${uid}`);
   }
@@ -220,6 +274,14 @@ export async function adminUpdateStudentStatus(
       internshipStatus,
       updatedAt: serverTimestamp(),
     });
+    const lbRef = doc(db, 'leaderboard', studentUid);
+    const lbSnap = await getDoc(lbRef);
+    if (lbSnap.exists()) {
+      await updateDoc(lbRef, {
+        isActive: internshipStatus !== 'Suspended',
+        updatedAt: serverTimestamp(),
+      });
+    }
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `profiles/${studentUid}`);
   }
@@ -274,6 +336,54 @@ export async function fetchPrograms(isAdmin: boolean): Promise<InternshipProgram
         title: 'Power BI Training Course (Beginner to Advanced · 8 Modules)',
         description:
           'Complete 2-week (14-day) hands-on Microsoft Power BI Data Analyst course covering Data Import, Power Query, Star Schema Data Modeling, DAX Measures & Time Intelligence, Dashboard Visualization, and Power BI Service / RLS.',
+        durationWeeks: 2,
+        organizationName: 'DataCraft Analytics Academy',
+        authorizedSignatory: 'Priti Gaikwad, Lead Analytics Director',
+        isActive: true,
+      });
+    }
+    if (!items.some((p) => p.id === PYTHON_COURSE_PROGRAM_ID)) {
+      items.push({
+        id: PYTHON_COURSE_PROGRAM_ID,
+        title: 'Python for Data Analytics (Beginner to Advanced · 8 Modules)',
+        description:
+          'Complete 2-week (14-day) hands-on Python Data Analyst course covering Python Foundations, NumPy Vectorization, Pandas DataFrames, Data Cleaning & Outliers, GroupBy & Merge, Matplotlib/Seaborn EDA, and Automated Pipelines.',
+        durationWeeks: 2,
+        organizationName: 'DataCraft Analytics Academy',
+        authorizedSignatory: 'Priti Gaikwad, Lead Analytics Director',
+        isActive: true,
+      });
+    }
+    if (!items.some((p) => p.id === SQL_COURSE_PROGRAM_ID)) {
+      items.push({
+        id: SQL_COURSE_PROGRAM_ID,
+        title: 'SQL for Data Analytics (Beginner to Advanced · 8 Modules)',
+        description:
+          'Complete 2-week (14-day) hands-on SQL Data Analyst track covering Relational Schemas, WHERE & NULLs, GROUP BY & CASE, Multi-Table Joins, Subqueries & CTEs, Window Functions, Data QA, and Analytical Views.',
+        durationWeeks: 2,
+        organizationName: 'DataCraft Analytics Academy',
+        authorizedSignatory: 'Priti Gaikwad, Lead Analytics Director',
+        isActive: true,
+      });
+    }
+    if (!items.some((p) => p.id === STATISTICS_COURSE_PROGRAM_ID)) {
+      items.push({
+        id: STATISTICS_COURSE_PROGRAM_ID,
+        title: 'Statistics for Data Analysts (Applied Inference · 8 Modules)',
+        description:
+          'Complete 2-week (14-day) hands-on Statistics track covering Descriptive Metrics, Tukey Outliers, Probability & Bayes, Normal Z-Scores, Confidence Intervals, A/B Hypothesis Testing, Pearson Correlation, and OLS Linear Regression.',
+        durationWeeks: 2,
+        organizationName: 'DataCraft Analytics Academy',
+        authorizedSignatory: 'Priti Gaikwad, Lead Analytics Director',
+        isActive: true,
+      });
+    }
+    if (!items.some((p) => p.id === TABLEAU_COURSE_PROGRAM_ID)) {
+      items.push({
+        id: TABLEAU_COURSE_PROGRAM_ID,
+        title: 'Tableau Visual Analytics Track (Beginner to Advanced · 8 Modules)',
+        description:
+          'Complete 2-week (14-day) hands-on Tableau Data Analyst course covering Blue vs. Green Pills, Relationships, Dual-Axis Charts, Context Filters, FIXED/INCLUDE LODs, What-If Parameters, and Executive Stories.',
         durationWeeks: 2,
         organizationName: 'DataCraft Analytics Academy',
         authorizedSignatory: 'Priti Gaikwad, Lead Analytics Director',
@@ -359,6 +469,66 @@ export async function fetchModules(isAdmin: boolean): Promise<SyllabusModule[]> 
           practicalExercise: pm.practicalExercise,
           orderIndex: pm.orderIndex,
           isPublished: pm.isPublished,
+        });
+      }
+    }
+    if (!items.some((m) => m.id.startsWith('py_mod_'))) {
+      for (const pym of PYTHON_COURSE_MODULES) {
+        items.push({
+          id: pym.id,
+          programId: pym.programId,
+          weekNumber: pym.weekNumber,
+          title: pym.title,
+          description: pym.description,
+          objectives: pym.objectives,
+          practicalExercise: pym.practicalExercise,
+          orderIndex: pym.orderIndex,
+          isPublished: pym.isPublished,
+        });
+      }
+    }
+    if (!items.some((m) => m.id.startsWith('sql_mod_'))) {
+      for (const sm of SQL_COURSE_MODULES) {
+        items.push({
+          id: sm.id,
+          programId: sm.programId,
+          weekNumber: sm.weekNumber,
+          title: sm.title,
+          description: sm.description,
+          objectives: sm.objectives,
+          practicalExercise: sm.practicalExercise,
+          orderIndex: sm.orderIndex,
+          isPublished: sm.isPublished,
+        });
+      }
+    }
+    if (!items.some((m) => m.id.startsWith('stats_mod_'))) {
+      for (const stm of STATISTICS_COURSE_MODULES) {
+        items.push({
+          id: stm.id,
+          programId: stm.programId,
+          weekNumber: stm.weekNumber,
+          title: stm.title,
+          description: stm.description,
+          objectives: stm.objectives,
+          practicalExercise: stm.practicalExercise,
+          orderIndex: stm.orderIndex,
+          isPublished: stm.isPublished,
+        });
+      }
+    }
+    if (!items.some((m) => m.id.startsWith('tab_mod_'))) {
+      for (const tm of TABLEAU_COURSE_MODULES) {
+        items.push({
+          id: tm.id,
+          programId: tm.programId,
+          weekNumber: tm.weekNumber,
+          title: tm.title,
+          description: tm.description,
+          objectives: tm.objectives,
+          practicalExercise: tm.practicalExercise,
+          orderIndex: tm.orderIndex,
+          isPublished: tm.isPublished,
         });
       }
     }
@@ -450,6 +620,26 @@ export async function fetchLessons(isAdmin: boolean): Promise<Lesson[]> {
         items.push({ ...pl });
       }
     }
+    if (!items.some((l) => l.id.startsWith('py_les_'))) {
+      for (const pyl of PYTHON_COURSE_LESSONS) {
+        items.push({ ...pyl });
+      }
+    }
+    if (!items.some((l) => l.id.startsWith('sql_les_'))) {
+      for (const sl of SQL_COURSE_LESSONS) {
+        items.push({ ...sl });
+      }
+    }
+    if (!items.some((l) => l.id.startsWith('stats_les_'))) {
+      for (const stl of STATISTICS_COURSE_LESSONS) {
+        items.push({ ...stl });
+      }
+    }
+    if (!items.some((l) => l.id.startsWith('tab_les_'))) {
+      for (const tl of TABLEAU_COURSE_LESSONS) {
+        items.push({ ...tl });
+      }
+    }
     return items.sort((a, b) => a.weekNumber - b.weekNumber || a.orderIndex - b.orderIndex);
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, 'lessons');
@@ -518,6 +708,26 @@ export async function fetchLessonResources(isAdmin: boolean): Promise<LessonReso
     if (!items.some((r) => r.id.startsWith('pbi_res_'))) {
       for (const pr of POWERBI_COURSE_RESOURCES) {
         items.push({ ...pr });
+      }
+    }
+    if (!items.some((r) => r.id.startsWith('py_res_'))) {
+      for (const pyr of PYTHON_COURSE_RESOURCES) {
+        items.push({ ...pyr });
+      }
+    }
+    if (!items.some((r) => r.id.startsWith('sql_res_'))) {
+      for (const sr of SQL_COURSE_RESOURCES) {
+        items.push({ ...sr });
+      }
+    }
+    if (!items.some((r) => r.id.startsWith('stats_res_'))) {
+      for (const str of STATISTICS_COURSE_RESOURCES) {
+        items.push({ ...str });
+      }
+    }
+    if (!items.some((r) => r.id.startsWith('tab_res_'))) {
+      for (const tr of TABLEAU_COURSE_RESOURCES) {
+        items.push({ ...tr });
       }
     }
     return items;
@@ -614,6 +824,18 @@ export async function fetchAssignments(studentUid: string, isAdmin: boolean): Pr
       if (!items.some((a) => a.id.startsWith('pbi_asgn_'))) {
         items.push(...POWERBI_COURSE_ASSIGNMENTS);
       }
+      if (!items.some((a) => a.id.startsWith('py_asgn_'))) {
+        items.push(...PYTHON_COURSE_ASSIGNMENTS);
+      }
+      if (!items.some((a) => a.id.startsWith('sql_asgn_'))) {
+        items.push(...SQL_COURSE_ASSIGNMENTS);
+      }
+      if (!items.some((a) => a.id.startsWith('stats_asgn_'))) {
+        items.push(...STATISTICS_COURSE_ASSIGNMENTS);
+      }
+      if (!items.some((a) => a.id.startsWith('tab_asgn_'))) {
+        items.push(...TABLEAU_COURSE_ASSIGNMENTS);
+      }
       return items.sort((a, b) => a.weekNumber - b.weekNumber);
     }
 
@@ -649,6 +871,18 @@ export async function fetchAssignments(studentUid: string, isAdmin: boolean): Pr
     }
     if (!items.some((a) => a.id.startsWith('pbi_asgn_'))) {
       items.push(...POWERBI_COURSE_ASSIGNMENTS);
+    }
+    if (!items.some((a) => a.id.startsWith('py_asgn_'))) {
+      items.push(...PYTHON_COURSE_ASSIGNMENTS);
+    }
+    if (!items.some((a) => a.id.startsWith('sql_asgn_'))) {
+      items.push(...SQL_COURSE_ASSIGNMENTS);
+    }
+    if (!items.some((a) => a.id.startsWith('stats_asgn_'))) {
+      items.push(...STATISTICS_COURSE_ASSIGNMENTS);
+    }
+    if (!items.some((a) => a.id.startsWith('tab_asgn_'))) {
+      items.push(...TABLEAU_COURSE_ASSIGNMENTS);
     }
     return items.sort((a, b) => a.weekNumber - b.weekNumber);
   } catch (err) {
@@ -717,6 +951,18 @@ export async function fetchAssignmentFiles(isAdmin: boolean): Promise<Assignment
     }
     if (!items.some((af) => af.id.startsWith('pbi_af_'))) {
       items.push(...POWERBI_COURSE_ASSIGNMENT_FILES);
+    }
+    if (!items.some((af) => af.id.startsWith('py_af_'))) {
+      items.push(...PYTHON_COURSE_ASSIGNMENT_FILES);
+    }
+    if (!items.some((af) => af.id.startsWith('sql_af_'))) {
+      items.push(...SQL_COURSE_ASSIGNMENT_FILES);
+    }
+    if (!items.some((af) => af.id.startsWith('stats_af_'))) {
+      items.push(...STATISTICS_COURSE_ASSIGNMENT_FILES);
+    }
+    if (!items.some((af) => af.id.startsWith('tab_af_'))) {
+      items.push(...TABLEAU_COURSE_ASSIGNMENT_FILES);
     }
     return items;
   } catch (err) {
@@ -863,9 +1109,245 @@ export async function adminEvaluateSubmission(params: {
       status: params.decision,
       updatedAt: serverTimestamp(),
     });
+
+    if (params.targetType === 'assignment') {
+      await refreshStudentLeaderboardScoresFromAdmin(params.studentUid);
+    }
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, `evaluations/${evalId}`);
   }
+}
+
+// --- Leaderboard ---
+
+export function computeLeaderboardScore(entry: Pick<LeaderboardEntry, 'completedLessons' | 'totalAssignmentMarks'>): number {
+  return Math.round(entry.completedLessons * 10 + entry.totalAssignmentMarks);
+}
+
+export async function fetchLeaderboard(isAdmin: boolean): Promise<LeaderboardEntry[]> {
+  try {
+    const q = isAdmin
+      ? query(collection(db, 'leaderboard'), limit(150))
+      : query(collection(db, 'leaderboard'), where('isActive', '==', true), limit(150));
+    const snap = await getDocs(q);
+    const entries = snap.docs.map((d) => ({
+      id: d.id,
+      ...(d.data() as Omit<LeaderboardEntry, 'id'>),
+    }));
+    return entries.sort((a, b) => {
+      const scoreDiff = computeLeaderboardScore(b) - computeLeaderboardScore(a);
+      if (scoreDiff !== 0) return scoreDiff;
+      if (b.avgAssignmentScore !== a.avgAssignmentScore) {
+        return b.avgAssignmentScore - a.avgAssignmentScore;
+      }
+      if (b.completedLessons !== a.completedLessons) {
+        return b.completedLessons - a.completedLessons;
+      }
+      return a.displayName.localeCompare(b.displayName);
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, 'leaderboard');
+  }
+}
+
+export async function syncOwnLeaderboardLessons(params: {
+  studentUid: string;
+  displayName: string;
+  completedLessons: number;
+  emailVerified: boolean;
+}): Promise<void> {
+  if (!params.emailVerified) return;
+  const cleanName = normalizeBoundedString(params.displayName, 2, 120, 'Intern Candidate');
+  const safeCompleted = Math.max(0, Math.min(1000, Math.round(params.completedLessons)));
+  const path = `leaderboard/${params.studentUid}`;
+  try {
+    const ref = doc(db, 'leaderboard', params.studentUid);
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      const existing = snap.data() as Omit<LeaderboardEntry, 'id'>;
+      if (existing.displayName === cleanName && existing.completedLessons === safeCompleted) {
+        return;
+      }
+      await updateDoc(ref, {
+        displayName: cleanName,
+        completedLessons: safeCompleted,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        studentUid: params.studentUid,
+        displayName: cleanName,
+        completedLessons: safeCompleted,
+        evaluatedAssignments: 0,
+        totalAssignmentMarks: 0,
+        avgAssignmentScore: 0,
+        isActive: true,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export async function refreshStudentLeaderboardScoresFromAdmin(studentUid: string): Promise<void> {
+  const path = `leaderboard/${studentUid}`;
+  try {
+    const [profileSnap, lpSnap, evalSnap] = await Promise.all([
+      getDoc(doc(db, 'profiles', studentUid)),
+      getDocs(
+        query(
+          collection(db, 'lesson_progress'),
+          where('studentUid', '==', studentUid),
+          limit(500)
+        )
+      ),
+      getDocs(
+        query(
+          collection(db, 'evaluations'),
+          where('studentUid', '==', studentUid),
+          limit(200)
+        )
+      ),
+    ]);
+
+    const profileData = profileSnap.exists()
+      ? (profileSnap.data() as Omit<UserProfile, 'id'>)
+      : null;
+    const displayName = normalizeBoundedString(
+      profileData?.fullName,
+      2,
+      120,
+      'Intern Candidate'
+    );
+    const isActive = profileData ? profileData.internshipStatus !== 'Suspended' : true;
+    const completedLessons = Math.min(
+      1000,
+      lpSnap.docs.filter((d) => Boolean(d.data()?.completed)).length
+    );
+
+    const assignmentEvals = evalSnap.docs
+      .map((d) => d.data() as Omit<Evaluation, 'id'>)
+      .filter((e) => e.targetType === 'assignment');
+    const evaluatedAssignments = Math.min(500, assignmentEvals.length);
+    const totalAssignmentMarks = Math.min(
+      100000,
+      Math.round(assignmentEvals.reduce((acc, e) => acc + (Number(e.marks) || 0), 0))
+    );
+    const avgAssignmentScore =
+      assignmentEvals.length > 0
+        ? Math.min(
+            100,
+            Math.max(
+              0,
+              Math.round(
+                assignmentEvals.reduce(
+                  (acc, e) => acc + (e.maxMarks > 0 ? (e.marks / e.maxMarks) * 100 : 0),
+                  0
+                ) / assignmentEvals.length
+              )
+            )
+          )
+        : 0;
+
+    await setDoc(doc(db, 'leaderboard', studentUid), {
+      studentUid,
+      displayName,
+      completedLessons,
+      evaluatedAssignments,
+      totalAssignmentMarks,
+      avgAssignmentScore,
+      isActive,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export async function syncCohortLeaderboardFromAdmin(params: {
+  students: UserProfile[];
+  lessonProgress: LessonProgress[];
+  evaluations: Evaluation[];
+  existingEntries: LeaderboardEntry[];
+}): Promise<LeaderboardEntry[]> {
+  const existingMap = new Map(params.existingEntries.map((e) => [e.studentUid, e]));
+  const updatedList: LeaderboardEntry[] = [];
+
+  for (const stu of params.students) {
+    const uid = stu.uid;
+    const displayName = normalizeBoundedString(stu.fullName, 2, 120, 'Intern Candidate');
+    const isActive = stu.internshipStatus !== 'Suspended';
+    const completedLessons = Math.min(
+      1000,
+      params.lessonProgress.filter((lp) => lp.studentUid === uid && lp.completed).length
+    );
+    const asgnEvals = params.evaluations.filter(
+      (e) => e.studentUid === uid && e.targetType === 'assignment'
+    );
+    const evaluatedAssignments = Math.min(500, asgnEvals.length);
+    const totalAssignmentMarks = Math.min(
+      100000,
+      Math.round(asgnEvals.reduce((acc, e) => acc + (Number(e.marks) || 0), 0))
+    );
+    const avgAssignmentScore =
+      asgnEvals.length > 0
+        ? Math.min(
+            100,
+            Math.max(
+              0,
+              Math.round(
+                asgnEvals.reduce(
+                  (acc, e) => acc + (e.maxMarks > 0 ? (e.marks / e.maxMarks) * 100 : 0),
+                  0
+                ) / asgnEvals.length
+              )
+            )
+          )
+        : 0;
+
+    const prev = existingMap.get(uid);
+    const changed =
+      !prev ||
+      prev.displayName !== displayName ||
+      prev.completedLessons !== completedLessons ||
+      prev.evaluatedAssignments !== evaluatedAssignments ||
+      prev.totalAssignmentMarks !== totalAssignmentMarks ||
+      prev.avgAssignmentScore !== avgAssignmentScore ||
+      prev.isActive !== isActive;
+
+    const payload = {
+      studentUid: uid,
+      displayName,
+      completedLessons,
+      evaluatedAssignments,
+      totalAssignmentMarks,
+      avgAssignmentScore,
+      isActive,
+    };
+
+    if (changed) {
+      try {
+        await setDoc(doc(db, 'leaderboard', uid), {
+          ...payload,
+          updatedAt: serverTimestamp(),
+        });
+      } catch {
+        // Non-blocking cohort sync
+      }
+    }
+
+    updatedList.push({ id: uid, ...payload });
+  }
+
+  return updatedList.sort((a, b) => {
+    const scoreDiff = computeLeaderboardScore(b) - computeLeaderboardScore(a);
+    if (scoreDiff !== 0) return scoreDiff;
+    if (b.avgAssignmentScore !== a.avgAssignmentScore) {
+      return b.avgAssignmentScore - a.avgAssignmentScore;
+    }
+    return b.completedLessons - a.completedLessons;
+  });
 }
 
 // --- Projects & Submissions ---
@@ -886,6 +1368,18 @@ export async function fetchProjects(isAdmin: boolean): Promise<Project[]> {
     }
     if (!items.some((p) => p.id.startsWith('proj_pbi_'))) {
       items.push(...POWERBI_COURSE_PROJECTS);
+    }
+    if (!items.some((p) => p.id.startsWith('proj_py_'))) {
+      items.push(...PYTHON_COURSE_PROJECTS);
+    }
+    if (!items.some((p) => p.id.startsWith('proj_sql_'))) {
+      items.push(...SQL_COURSE_PROJECTS);
+    }
+    if (!items.some((p) => p.id.startsWith('proj_stats_'))) {
+      items.push(...STATISTICS_COURSE_PROJECTS);
+    }
+    if (!items.some((p) => p.id.startsWith('proj_tab_'))) {
+      items.push(...TABLEAU_COURSE_PROJECTS);
     }
     return items.sort((a, b) => a.id.localeCompare(b.id));
   } catch (err) {
@@ -1015,6 +1509,18 @@ export async function fetchQuizzes(isAdmin: boolean): Promise<Quiz[]> {
     if (!items.some((qz) => qz.id.startsWith('pbi_quiz_'))) {
       items.push(...POWERBI_COURSE_QUIZZES);
     }
+    if (!items.some((qz) => qz.id.startsWith('py_quiz_'))) {
+      items.push(...PYTHON_COURSE_QUIZZES);
+    }
+    if (!items.some((qz) => qz.id.startsWith('sql_quiz_'))) {
+      items.push(...SQL_COURSE_QUIZZES);
+    }
+    if (!items.some((qz) => qz.id.startsWith('stats_quiz_'))) {
+      items.push(...STATISTICS_COURSE_QUIZZES);
+    }
+    if (!items.some((qz) => qz.id.startsWith('tab_quiz_'))) {
+      items.push(...TABLEAU_COURSE_QUIZZES);
+    }
     return items.sort((a, b) => a.weekNumber - b.weekNumber);
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, 'quizzes');
@@ -1078,6 +1584,18 @@ export async function fetchQuizQuestions(isAdmin: boolean): Promise<QuizQuestion
     }
     if (!items.some((qq) => qq.id.startsWith('pbi_qq_'))) {
       items.push(...POWERBI_COURSE_QUESTIONS);
+    }
+    if (!items.some((qq) => qq.id.startsWith('py_qq_'))) {
+      items.push(...PYTHON_COURSE_QUESTIONS);
+    }
+    if (!items.some((qq) => qq.id.startsWith('sql_qq_'))) {
+      items.push(...SQL_COURSE_QUESTIONS);
+    }
+    if (!items.some((qq) => qq.id.startsWith('stats_qq_'))) {
+      items.push(...STATISTICS_COURSE_QUESTIONS);
+    }
+    if (!items.some((qq) => qq.id.startsWith('tab_qq_'))) {
+      items.push(...TABLEAU_COURSE_QUESTIONS);
     }
     return items.sort((a, b) => a.orderIndex - b.orderIndex);
   } catch (err) {

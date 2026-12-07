@@ -11,7 +11,7 @@ import {
   confirmPasswordReset,
   updateProfile,
 } from 'firebase/auth';
-import { auth, googleAuthProvider, BOOTSTRAPPED_ADMIN_EMAIL } from '../lib/firebase';
+import { auth, googleAuthProvider, isBootstrappedAdminEmail } from '../lib/firebase';
 import { createOrSyncUserProfile, getUserProfile } from '../lib/portalService';
 import { seedInitialCurriculum } from '../lib/seedData';
 import { UserProfile } from '../types/portal';
@@ -64,9 +64,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     const syncPromise = (async () => {
       const isBootstrappedAdmin =
-        Boolean(user.email) &&
-        user.email?.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase() &&
-        user.emailVerified;
+        isBootstrappedAdminEmail(user.email) && user.emailVerified;
 
       const pendingReg =
         pendingRegistrationRef.current &&
@@ -164,7 +162,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const cred = await signInWithPopup(auth, googleAuthProvider);
       if (
         expectedRole === 'admin' &&
-        cred.user.email?.toLowerCase() !== BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase()
+        !isBootstrappedAdminEmail(cred.user.email)
       ) {
         const prof = await getUserProfile(cred.user.uid);
         if (!prof || prof.role !== 'admin') {
@@ -235,8 +233,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const isAdmin = Boolean(
     profile?.role === 'admin' ||
-      (firebaseUser?.email?.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase() &&
-        firebaseUser?.emailVerified)
+      (isBootstrappedAdminEmail(firebaseUser?.email) && firebaseUser?.emailVerified)
   );
 
   return (

@@ -243,11 +243,11 @@ export function StudentProjectsView({
                 <label className="flex items-center justify-center gap-2 p-4 border border-dashed border-slate-300 hover:border-indigo-500 rounded-lg bg-slate-50 cursor-pointer">
                   <FileUp className="w-5 h-5 text-indigo-600" />
                   <span className="text-sm text-slate-700">
-                    {file ? file.name : 'Upload Report / Notebook / PBIX / SQL / CSV'}
+                    {file ? file.name : 'Upload Report / Notebook / PBIX / TWBX / SQL / PY / CSV'}
                   </span>
                   <input
                     type="file"
-                    accept=".xlsx,.xls,.csv,.sql,.ipynb,.pdf,.pbix,.json,.txt"
+                    accept=".xlsx,.xls,.csv,.sql,.py,.ipynb,.pdf,.pbix,.twb,.twbx,.json,.txt"
                     className="hidden"
                     onChange={(e) => setFile(e.target.files?.[0] || null)}
                   />

@@ -36,6 +36,9 @@ const ALLOWED_EXTENSIONS = new Set([
   '.json',
   '.txt',
   '.pbix',
+  '.py',
+  '.twb',
+  '.twbx',
 ]);
 
 const storage = multer.diskStorage({
@@ -58,7 +61,7 @@ const upload = multer({
   fileFilter: (_req, file, cb) => {
     const ext = path.extname(file.originalname).toLowerCase();
     if (!ALLOWED_EXTENSIONS.has(ext)) {
-      cb(new Error('Unsupported file format. Allowed: XLSX, XLS, CSV, SQL, IPYNB, PDF, PBIX, JSON, TXT.'));
+      cb(new Error('Unsupported file format. Allowed: XLSX, XLS, CSV, SQL, IPYNB, PY, PDF, PBIX, TWB, TWBX, JSON, TXT.'));
       return;
     }
     cb(null, true);

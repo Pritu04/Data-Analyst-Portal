@@ -9,6 +9,7 @@
 6. **Parent Existence & Submissions Gate**: Creating an `assignment_submission` requires the referenced `assignmentId` document to exist and have `submissionsEnabled == true`.
 7. **Temporal Integrity**: All `createdAt`, `updatedAt`, `submittedAt`, `completedAt`, `evaluatedAt`, `issuedAt`, and `enrolledAt` fields are validated against `request.time`.
 8. **Size & Type Bounds**: Every string field enforces `.size()` limits, every ID path variable enforces `isValidId()`, and every array field enforces a `.size() <= MAX` bound.
+9. **Leaderboard Integrity & PII Isolation**: `leaderboard/{studentUid}` stores only `displayName` and progress/score aggregates (no email/phone). Students may only update their own `displayName` and `completedLessons`, while assignment score aggregates can only be written by `isAdmin()`.
 
 ## 2. The "Dirty Dozen" Attack Payloads
 1. **Self-Assigned Admin Role**: Student sends `POST /profiles/{uid}` with `role: "admin"`. Expected: `PERMISSION_DENIED`.
@@ -23,3 +24,4 @@
 10. **Oversized ID Poisoning**: User writes document with 500-char ID or invalid characters `../admin`. Expected: `PERMISSION_DENIED`.
 11. **Unbounded Array Injection**: Payload includes 500 strings in `tasks` or `answers`. Expected: `PERMISSION_DENIED`.
 12. **Client-Forged Timestamp**: Client sends `createdAt: "2020-01-01T00:00:00Z"` instead of `request.time`. Expected: `PERMISSION_DENIED`.
+13. **Leaderboard Score Spoofing**: Student sends `UPDATE /leaderboard/{uid}` setting `avgAssignmentScore: 100` or `evaluatedAssignments: 10`. Expected: `PERMISSION_DENIED`.

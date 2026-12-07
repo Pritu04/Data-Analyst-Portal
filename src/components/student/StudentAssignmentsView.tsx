@@ -16,6 +16,7 @@ import {
 } from '../../types/portal';
 import { downloadPortalFile, uploadPortalFile } from '../../lib/fileUpload';
 import { EmptyState, StatusTag } from '../ui/PortalPrimitives';
+import { ExcelSimulator } from '../ExcelSimulator';
 
 interface StudentAssignmentsViewProps {
   assignments: Assignment[];
@@ -47,6 +48,7 @@ export function StudentAssignmentsView({
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
+  const [showSimulator, setShowSimulator] = useState(false);
 
   const submissionMap = useMemo(
     () => new Map(submissions.map((s) => [s.assignmentId, s])),
@@ -279,6 +281,35 @@ export function StudentAssignmentsView({
                     </div>
                   ))}
                 </div>
+              )}
+            </div>
+
+            {/* Interactive Excel Simulator Scratchpad */}
+            <div className="pt-2 border-t border-slate-100">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                <div>
+                  <h3 className="text-sm font-semibold text-slate-900">
+                    Formula Practice Scratchpad
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    Test VLOOKUP, SUM, AVERAGE, or SUMIFS calculations before submitting your file.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowSimulator((prev) => !prev)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg transition-colors"
+                >
+                  <FileSpreadsheet className="w-3.5 h-3.5" />
+                  {showSimulator ? 'Hide Excel Simulator' : 'Open Excel Simulator'}
+                </button>
+              </div>
+              {showSimulator && (
+                <ExcelSimulator
+                  id={`assignment-excel-sim-${activeAssignment.id}`}
+                  title="Assignment Excel Simulator"
+                  subtitle="Enter sample values or test formulas like =VLOOKUP(...), =SUM(...), and =AVERAGE(...)."
+                />
               )}
             </div>
 

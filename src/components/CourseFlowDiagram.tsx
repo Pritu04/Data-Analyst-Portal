@@ -72,14 +72,14 @@ const FLOW_NODES: FlowNode[] = [
   {
     id: 'lessons',
     label: 'LESSONS',
-    subtitle: 'Videos & Study Guides',
+    subtitle: 'Detailed Study Guides',
     x: 228,
     y: 238,
     w: 130,
     h: 54,
     tab: 'syllabus',
     countKey: 'lessons',
-    description: 'Hands-on lessons with video tutorials, reference guides, and explicit progress tracking.',
+    description: 'Comprehensive text-based lessons with syntax guides, worked business examples, and progress tracking.',
   },
   {
     id: 'students',

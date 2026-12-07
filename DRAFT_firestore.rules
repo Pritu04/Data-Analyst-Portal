@@ -489,7 +489,7 @@ service cloud.firestore {
     }
 
     match /enrollments/{enrollmentId} {
-      allow get: if isValidId(enrollmentId) && isSignedIn() && (isAdmin() || existing().studentUid == request.auth.uid);
+      allow get: if isValidId(enrollmentId) && isSignedIn() && (isAdmin() || resource == null || existing().studentUid == request.auth.uid);
       allow list: if isSignedIn() && (isAdmin() || existing().studentUid == request.auth.uid);
       allow create: if isValidId(enrollmentId) &&
         isValidEnrollment(incoming()) &&
@@ -537,7 +537,7 @@ service cloud.firestore {
     }
 
     match /lesson_progress/{progressId} {
-      allow get: if isValidId(progressId) && isSignedIn() && (isAdmin() || existing().studentUid == request.auth.uid);
+      allow get: if isValidId(progressId) && isSignedIn() && (isAdmin() || resource == null || existing().studentUid == request.auth.uid);
       allow list: if isSignedIn() && (isAdmin() || existing().studentUid == request.auth.uid);
       allow create: if isValidId(progressId) &&
         isVerifiedUser() &&
@@ -588,7 +588,7 @@ service cloud.firestore {
     }
 
     match /assignment_submissions/{submissionId} {
-      allow get: if isValidId(submissionId) && isSignedIn() && (isAdmin() || existing().studentUid == request.auth.uid);
+      allow get: if isValidId(submissionId) && isSignedIn() && (isAdmin() || resource == null || existing().studentUid == request.auth.uid);
       allow list: if isSignedIn() && (isAdmin() || existing().studentUid == request.auth.uid);
       allow create: if isValidId(submissionId) &&
         isVerifiedUser() &&
@@ -624,7 +624,7 @@ service cloud.firestore {
     }
 
     match /evaluations/{evaluationId} {
-      allow get: if isValidId(evaluationId) && isSignedIn() && (isAdmin() || existing().studentUid == request.auth.uid);
+      allow get: if isValidId(evaluationId) && isSignedIn() && (isAdmin() || resource == null || existing().studentUid == request.auth.uid);
       allow list: if isSignedIn() && (isAdmin() || existing().studentUid == request.auth.uid);
       allow create: if isValidId(evaluationId) && isAdmin() && isValidEvaluation(incoming()) &&
         incoming().evaluatorUid == request.auth.uid &&
@@ -648,7 +648,7 @@ service cloud.firestore {
     }
 
     match /project_submissions/{submissionId} {
-      allow get: if isValidId(submissionId) && isSignedIn() && (isAdmin() || existing().studentUid == request.auth.uid);
+      allow get: if isValidId(submissionId) && isSignedIn() && (isAdmin() || resource == null || existing().studentUid == request.auth.uid);
       allow list: if isSignedIn() && (isAdmin() || existing().studentUid == request.auth.uid);
       allow create: if isValidId(submissionId) &&
         isVerifiedUser() &&
@@ -702,7 +702,7 @@ service cloud.firestore {
     }
 
     match /quiz_attempts/{attemptId} {
-      allow get: if isValidId(attemptId) && isSignedIn() && (isAdmin() || existing().studentUid == request.auth.uid);
+      allow get: if isValidId(attemptId) && isSignedIn() && (isAdmin() || resource == null || existing().studentUid == request.auth.uid);
       allow list: if isSignedIn() && (isAdmin() || existing().studentUid == request.auth.uid);
       allow create: if isValidId(attemptId) &&
         isVerifiedUser() &&

@@ -43,6 +43,7 @@ export function AdminAssignmentsView({
   onDeleteAssignment: (id: string) => Promise<void>;
   onAttachFile: (file: Omit<AssignmentFile, 'id' | 'createdAt'>) => Promise<void>;
 }) {
+  const [trackFilter, setTrackFilter] = useState<'all' | 'excel' | 'powerbi' | 'core'>('all');
   const [editingId, setEditingId] = useState<string | undefined>(undefined);
   const [title, setTitle] = useState('');
   const [instructions, setInstructions] = useState('');
@@ -56,6 +57,18 @@ export function AdminAssignmentsView({
   const [isPublished, setIsPublished] = useState(true);
   const [datasetFile, setDatasetFile] = useState<File | null>(null);
   const [saving, setSaving] = useState(false);
+
+  const isExcelAsgn = (a: Assignment) =>
+    a.id.startsWith('excel_asgn_') || a.moduleId.startsWith('excel_mod_');
+  const isPbiAsgn = (a: Assignment) =>
+    a.id.startsWith('pbi_asgn_') || a.moduleId.startsWith('pbi_mod_');
+
+  const visibleAssignments = assignments.filter((a) => {
+    if (trackFilter === 'excel') return isExcelAsgn(a);
+    if (trackFilter === 'powerbi') return isPbiAsgn(a);
+    if (trackFilter === 'core') return !isExcelAsgn(a) && !isPbiAsgn(a);
+    return true;
+  });
 
   const loadEdit = (a: Assignment) => {
     setEditingId(a.id);
@@ -137,23 +150,55 @@ export function AdminAssignmentsView({
   };
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+    <div className="space-y-4">
+      <div className="inline-flex flex-wrap p-1 bg-slate-100 border border-slate-200 rounded-lg">
+        {(
+          [
+            { id: 'all', label: `All Assignments (${assignments.length})` },
+            {
+              id: 'excel',
+              label: `Excel Course (${assignments.filter(isExcelAsgn).length})`,
+            },
+            {
+              id: 'powerbi',
+              label: `Power BI Course (${assignments.filter(isPbiAsgn).length})`,
+            },
+            {
+              id: 'core',
+              label: `Core Track (${assignments.filter((a) => !isExcelAsgn(a) && !isPbiAsgn(a)).length})`,
+            },
+          ] as const
+        ).map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            onClick={() => setTrackFilter(tab.id)}
+            className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors ${
+              trackFilter === tab.id ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
+            }`}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
       <div className="lg:col-span-7 space-y-3">
-        {assignments.length === 0 ? (
+        {visibleAssignments.length === 0 ? (
           <EmptyState
             icon={FileSpreadsheet}
             title="No Assignments Created"
             description="Create practical assignments for your interns using the panel on the right."
           />
         ) : (
-          assignments.map((a) => {
+          visibleAssignments.map((a) => {
             const files = assignmentFiles.filter((f) => f.assignmentId === a.id);
             return (
               <div key={a.id} className="bg-white border border-slate-200 rounded-xl p-5">
                 <div className="flex items-start justify-between gap-3">
                   <div>
                     <div className="text-xs font-mono text-slate-500 mb-1">
-                      Module {a.weekNumber} · Due {a.dueDate} · {a.maxMarks} marks ·{' '}
+                      {isExcelAsgn(a) ? 'Excel' : isPbiAsgn(a) ? 'Power BI' : 'Core'} Module {a.weekNumber} · Due {a.dueDate} · {a.maxMarks} marks ·{' '}
                       {a.assignedToAll
                         ? 'All Students'
                         : `${a.assignedStudentUids.length} Selected`}
@@ -362,6 +407,7 @@ export function AdminAssignmentsView({
           {saving ? 'Saving...' : editingId ? 'Update Assignment' : 'Create Assignment'}
         </button>
       </form>
+      </div>
     </div>
   );
 }

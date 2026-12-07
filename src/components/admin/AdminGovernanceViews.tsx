@@ -530,10 +530,10 @@ export function AdminSettingsView({
       <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
         <h2 className="text-lg font-bold text-slate-900">Curriculum & Portal Controls</h2>
         <p className="text-sm text-slate-600 leading-relaxed">
-          Initialize or verify the 10-module Beginner-to-Advanced Data Analyst curriculum,
-          6-month learning roadmap, 5 practical assignments, 7 real-world projects, and technical
-          assessments. This operation is safe to run and will not overwrite existing records once
-          seeded.
+          Initialize or synchronize the 10-module Data Analyst track, the 8-module Excel Training
+          Course, and the 8-module Power BI Course (lessons with video links, written tutorials,
+          interactive labs, module MCQ quizzes, practical assignments, portfolio projects, and
+          downloadable CSV datasets).
         </p>
 
         {statusMsg && (
@@ -549,7 +549,9 @@ export function AdminSettingsView({
           className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 rounded-lg transition-colors"
         >
           <RefreshCw className={`w-4 h-4 ${running ? 'animate-spin' : ''}`} />
-          {running ? 'Synchronizing...' : 'Initialize / Verify 10-Module Curriculum'}
+          {running
+            ? 'Synchronizing...'
+            : 'Sync Core Track, Excel & Power BI Courses'}
         </button>
       </div>
     </div>

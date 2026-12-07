@@ -27,34 +27,37 @@ export interface NavItem {
   id: string;
   label: string;
   icon: React.ElementType;
+  section?: string;
 }
 
 export const STUDENT_NAV_ITEMS: NavItem[] = [
-  { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
-  { id: 'syllabus', label: 'Syllabus & Lessons', icon: BookOpen },
-  { id: 'assignments', label: 'Assignments', icon: FileSpreadsheet },
-  { id: 'projects', label: 'Projects', icon: FolderKanban },
-  { id: 'assessments', label: 'Assessments', icon: ClipboardCheck },
-  { id: 'progress', label: 'Progress & Analytics', icon: TrendingUp },
-  { id: 'announcements', label: 'Announcements', icon: Megaphone },
-  { id: 'certificate', label: 'Certificate', icon: Award },
-  { id: 'profile', label: 'Profile', icon: User },
+  { id: 'dashboard', label: 'Home', icon: LayoutDashboard, section: 'Overview' },
+  { id: 'announcements', label: 'Announcements', icon: Megaphone, section: 'Overview' },
+  { id: 'excel-course', label: 'Excel Course', icon: FileSpreadsheet, section: 'Learn & Practice' },
+  { id: 'powerbi-course', label: 'Power BI Course', icon: BarChart2, section: 'Learn & Practice' },
+  { id: 'syllabus', label: 'Syllabus & Study Guides', icon: BookOpen, section: 'Learn & Practice' },
+  { id: 'assignments', label: 'Assignments', icon: FileSpreadsheet, section: 'Learn & Practice' },
+  { id: 'projects', label: 'Projects', icon: FolderKanban, section: 'Learn & Practice' },
+  { id: 'assessments', label: 'Quizzes', icon: ClipboardCheck, section: 'Learn & Practice' },
+  { id: 'progress', label: 'My Progress', icon: TrendingUp, section: 'Outcomes' },
+  { id: 'certificate', label: 'Certificate', icon: Award, section: 'Outcomes' },
+  { id: 'profile', label: 'Profile', icon: User, section: 'Outcomes' },
 ];
 
 export const ADMIN_NAV_ITEMS: NavItem[] = [
-  { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
-  { id: 'students', label: 'Students', icon: Users },
-  { id: 'programs', label: 'Internship Programs', icon: GraduationCap },
-  { id: 'syllabus', label: 'Syllabus Management', icon: Layers },
-  { id: 'lessons', label: 'Lessons', icon: BookOpen },
-  { id: 'assignments', label: 'Assignments', icon: FileSpreadsheet },
-  { id: 'submissions', label: 'Submissions', icon: CheckSquare },
-  { id: 'projects', label: 'Projects', icon: FolderKanban },
-  { id: 'assessments', label: 'Assessments', icon: ClipboardCheck },
-  { id: 'announcements', label: 'Announcements', icon: Megaphone },
-  { id: 'certificates', label: 'Certificates', icon: Award },
-  { id: 'reports', label: 'Reports', icon: BarChart2 },
-  { id: 'settings', label: 'Settings', icon: Settings },
+  { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard, section: 'Overview' },
+  { id: 'reports', label: 'Reports', icon: BarChart2, section: 'Overview' },
+  { id: 'announcements', label: 'Announcements', icon: Megaphone, section: 'Overview' },
+  { id: 'programs', label: 'Programs', icon: GraduationCap, section: 'Curriculum' },
+  { id: 'syllabus', label: 'Modules', icon: Layers, section: 'Curriculum' },
+  { id: 'lessons', label: 'Lessons', icon: BookOpen, section: 'Curriculum' },
+  { id: 'assignments', label: 'Assignments', icon: FileSpreadsheet, section: 'Coursework' },
+  { id: 'projects', label: 'Projects', icon: FolderKanban, section: 'Coursework' },
+  { id: 'assessments', label: 'Quizzes', icon: ClipboardCheck, section: 'Coursework' },
+  { id: 'submissions', label: 'Grading Queue', icon: CheckSquare, section: 'Coursework' },
+  { id: 'students', label: 'Students', icon: Users, section: 'Cohort' },
+  { id: 'certificates', label: 'Certificates', icon: Award, section: 'Cohort' },
+  { id: 'settings', label: 'Settings', icon: Settings, section: 'Cohort' },
 ];
 
 interface PortalLayoutProps {
@@ -82,7 +85,21 @@ export function PortalLayout({
   const [verifyingCheck, setVerifyingCheck] = useState(false);
   const [verifyNotice, setVerifyNotice] = useState('');
 
-  const activeLabel = navItems.find((item) => item.id === activeTab)?.label || 'Dashboard';
+  const activeLabel = navItems.find((item) => item.id === activeTab)?.label || 'Home';
+
+  const groupedSections = navItems.reduce<{ section: string; items: NavItem[] }[]>(
+    (acc, item) => {
+      const sec = item.section || 'Menu';
+      const existing = acc.find((g) => g.section === sec);
+      if (existing) {
+        existing.items.push(item);
+      } else {
+        acc.push({ section: sec, items: [item] });
+      }
+      return acc;
+    },
+    []
+  );
 
   const handleResend = async () => {
     try {
@@ -112,39 +129,48 @@ export function PortalLayout({
           Data Analyst Portal
         </span>
         <span className="text-xs text-slate-500 mt-0.5 block">
-          {isAdmin ? 'Administrator Console' : '6-Month Data Analyst Track'}
+          {isAdmin ? 'Administrator Console' : 'Self-Paced Learning Track'}
         </span>
       </div>
 
-      <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-1">
-        {navItems.map((item) => {
-          const Icon = item.icon;
-          const active = activeTab === item.id;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => {
-                onSelectTab(item.id);
-                setMobileOpen(false);
-              }}
-              className={`w-full flex items-center gap-3 px-3 py-2.5 text-sm font-medium rounded-lg transition-colors whitespace-nowrap ${
-                active
-                  ? isAdmin
-                    ? 'bg-indigo-50 text-indigo-700'
-                    : 'bg-blue-50 text-blue-700'
-                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-              }`}
-            >
-              <Icon
-                className={`w-4 h-4 shrink-0 ${
-                  active ? (isAdmin ? 'text-indigo-600' : 'text-blue-600') : 'text-slate-400'
-                }`}
-              />
-              <span className="truncate">{item.label}</span>
-            </button>
-          );
-        })}
+      <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-5">
+        {groupedSections.map((group) => (
+          <div key={group.section}>
+            <div className="px-3 mb-1.5 text-[11px] font-semibold text-slate-400 tracking-wide">
+              {group.section}
+            </div>
+            <div className="space-y-0.5">
+              {group.items.map((item) => {
+                const Icon = item.icon;
+                const active = activeTab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      onSelectTab(item.id);
+                      setMobileOpen(false);
+                    }}
+                    className={`w-full flex items-center gap-3 px-3 py-2 text-sm font-medium rounded-lg transition-colors whitespace-nowrap ${
+                      active
+                        ? isAdmin
+                          ? 'bg-indigo-50 text-indigo-700'
+                          : 'bg-blue-50 text-blue-700'
+                        : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                    }`}
+                  >
+                    <Icon
+                      className={`w-4 h-4 shrink-0 ${
+                        active ? (isAdmin ? 'text-indigo-600' : 'text-blue-600') : 'text-slate-400'
+                      }`}
+                    />
+                    <span className="truncate">{item.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        ))}
       </nav>
 
       <div className="p-4 border-t border-slate-200">
@@ -169,13 +195,13 @@ export function PortalLayout({
   return (
     <div className="min-h-screen bg-slate-50 flex">
       {/* Desktop Sidebar */}
-      <aside className="hidden lg:block shrink-0 sticky top-0 h-screen">
+      <aside className="hidden lg:block shrink-0 sticky top-0 h-screen no-print">
         {SidebarContent}
       </aside>
 
       {/* Mobile Drawer */}
       {mobileOpen && (
-        <div className="fixed inset-0 z-50 lg:hidden flex">
+        <div className="fixed inset-0 z-50 lg:hidden flex no-print">
           <div
             className="fixed inset-0 bg-slate-900/50"
             onClick={() => setMobileOpen(false)}
@@ -196,7 +222,7 @@ export function PortalLayout({
 
       {/* Main Content Shell */}
       <div className="flex-1 flex flex-col min-w-0">
-        <header className="bg-white border-b border-slate-200 px-4 sm:px-8 py-4 flex items-center justify-between gap-4 sticky top-0 z-30">
+        <header className="bg-white border-b border-slate-200 px-4 sm:px-8 py-4 flex items-center justify-between gap-4 sticky top-0 z-30 no-print">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
@@ -233,7 +259,7 @@ export function PortalLayout({
         </header>
 
         {!emailVerified && (
-          <div className="bg-amber-50 border-b border-amber-200 px-4 sm:px-8 py-3 flex flex-wrap items-center justify-between gap-3">
+          <div className="bg-amber-50 border-b border-amber-200 px-4 sm:px-8 py-3 flex flex-wrap items-center justify-between gap-3 no-print">
             <div className="flex items-center gap-2.5 text-xs sm:text-sm text-amber-900">
               <AlertCircle className="w-4 h-4 text-amber-700 shrink-0" />
               <span>
@@ -262,7 +288,7 @@ export function PortalLayout({
           </div>
         )}
 
-        <main className="flex-1 p-4 sm:p-8 max-w-[1440px] w-full mx-auto">
+        <main className="flex-1 p-4 sm:p-8 max-w-[1320px] w-full mx-auto">
           {children}
         </main>
       </div>

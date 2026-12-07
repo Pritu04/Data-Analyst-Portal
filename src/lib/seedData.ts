@@ -1,9 +1,46 @@
 import { doc, getDoc, serverTimestamp, writeBatch } from 'firebase/firestore';
 import { db } from './firebase';
 import { handleFirestoreError, OperationType } from './firestore-errors';
+import { DETAILED_LESSONS } from './detailedSyllabus';
+import { CORE_SUBJECT_LESSONS } from './coreSubjectsSyllabus';
+import {
+  EXCEL_COURSE_ASSIGNMENTS,
+  EXCEL_COURSE_ASSIGNMENT_FILES,
+  EXCEL_COURSE_LESSONS,
+  EXCEL_COURSE_MODULES,
+  EXCEL_COURSE_PROGRAM_ID,
+  EXCEL_COURSE_PROJECTS,
+  EXCEL_COURSE_QUESTIONS,
+  EXCEL_COURSE_QUIZZES,
+  EXCEL_COURSE_RESOURCES,
+} from './excelCourseData';
+import {
+  POWERBI_COURSE_ASSIGNMENTS,
+  POWERBI_COURSE_ASSIGNMENT_FILES,
+  POWERBI_COURSE_LESSONS,
+  POWERBI_COURSE_MODULES,
+  POWERBI_COURSE_PROGRAM_ID,
+  POWERBI_COURSE_PROJECTS,
+  POWERBI_COURSE_QUESTIONS,
+  POWERBI_COURSE_QUIZZES,
+  POWERBI_COURSE_RESOURCES,
+} from './powerBICourseData';
 
 export const DEFAULT_PROGRAM_ID = 'prog_data_analyst_2026';
 export const V2_PROGRAM_ID = 'prog_data_analyst_v2';
+
+function coreLessonsForModule(moduleId: string) {
+  return CORE_SUBJECT_LESSONS.filter((l) => l.moduleId === moduleId)
+    .sort((a, b) => a.orderIndex - b.orderIndex)
+    .map((l) => ({
+      id: l.id,
+      title: l.title,
+      summary: l.summary,
+      content: l.content,
+      videoUrl: '',
+      durationMinutes: l.durationMinutes,
+    }));
+}
 
 interface SeedModuleInput {
   id: string;
@@ -87,36 +124,8 @@ const CURRICULUM_MODULES: SeedModuleInput[] = [
       'Design an executive-ready interactive Excel dashboard',
     ],
     practicalExercise:
-      'Using retail_sales_2025_2026.csv, clean formatting, calculate category totals with SUMIFS, enrich rows with XLOOKUP, and construct a Pivot Chart dashboard.',
-    lessons: [
-      {
-        id: 'les_m02_01',
-        title: 'Excel Basics, Sorting, Filtering & Logical Functions (IF, SUMIF, COUNTIF)',
-        summary: 'Structured tables, formatting standards, conditional aggregation, and text/date formulas.',
-        content:
-          'Convert ranges to Excel Tables (Ctrl+T) for dynamic formulas.\n\nCore Functions:\n- =IF(E2>1000, "High", "Standard")\n- =SUMIF(Category, "Electronics", Revenue)\n- =COUNTIF(Segment, "Enterprise")\n- Text & Date: TRIM(), PROPER(), LEFT(), RIGHT(), EOMONTH(), DATEDIF().',
-        videoUrl: 'https://www.youtube.com/watch?v=opJgMj1GlyQ',
-        durationMinutes: 45,
-      },
-      {
-        id: 'les_m02_02',
-        title: 'VLOOKUP, XLOOKUP, INDEX & MATCH & Data Cleaning',
-        summary: 'Cross-table lookups, error handling, deduplication, and text normalization.',
-        content:
-          'XLOOKUP performs bidirectional exact lookups cleanly:\n=XLOOKUP(A2, Products[SKU], Products[UnitPrice], "Not Found")\n\nClassic INDEX/MATCH pattern:\n=INDEX(Products[UnitPrice], MATCH(A2, Products[SKU], 0)).',
-        videoUrl: 'https://www.youtube.com/watch?v=Z0n1cA2K8t4',
-        durationMinutes: 45,
-      },
-      {
-        id: 'les_m02_03',
-        title: 'Pivot Tables, Pivot Charts, Conditional Formatting & Excel Dashboards',
-        summary: 'Aggregating multi-dimensional tables and linking slicers across visuals.',
-        content:
-          'Combine Pivot Tables with Slicers and Pivot Charts on a dedicated Dashboard sheet. Use Conditional Formatting data bars and top-10 highlights to surface anomalies instantly.',
-        videoUrl: 'https://www.youtube.com/watch?v=m0wI61ahfSs',
-        durationMinutes: 50,
-      },
-    ],
+      'Using retail_sales_2025_2026.csv, clean formatting, calculate category totals with SUMIFS, enrich rows with XLOOKUP, build Power Query transforms, and construct a Pivot Chart dashboard.',
+    lessons: coreLessonsForModule('mod_m02'),
     resources: [
       {
         id: 'res_m02_01',
@@ -140,36 +149,8 @@ const CURRICULUM_MODULES: SeedModuleInput[] = [
       'Solve real-world SQL interview questions cleanly',
     ],
     practicalExercise:
-      'Load customer_orders_schema_and_seed.sql and solve 10 analytical & interview-style SQL queries using JOINs, CTEs, CASE, and Window Functions.',
-    lessons: [
-      {
-        id: 'les_m03_01',
-        title: 'Databases, DBMS/RDBMS, SELECT, WHERE, ORDER BY, DISTINCT & LIMIT',
-        summary: 'Relational keys, query filtering, sorting, and pagination.',
-        content:
-          'RDBMS systems organize data into normalized tables linked by Primary and Foreign Keys.\n\nQuery order: FROM -> WHERE -> GROUP BY -> HAVING -> SELECT -> ORDER BY -> LIMIT.',
-        videoUrl: 'https://www.youtube.com/watch?v=HXV3zeQKqGY',
-        durationMinutes: 40,
-      },
-      {
-        id: 'les_m03_02',
-        title: 'Aggregates, GROUP BY, HAVING & Joins (INNER, LEFT, RIGHT, FULL)',
-        summary: 'Summarizing cohorts and combining multi-table customer & order schemas.',
-        content:
-          'Use LEFT JOIN to keep customers with zero orders, INNER JOIN for matched transactions, and HAVING to filter aggregated metrics like SUM(order_total) > 1000.',
-        videoUrl: 'https://www.youtube.com/watch?v=9yeOJ0ZMUYw',
-        durationMinutes: 50,
-      },
-      {
-        id: 'les_m03_03',
-        title: 'Subqueries, CASE, CTEs, Window Functions, Views, Procedures & SQL Interview Prep',
-        summary: 'Advanced analytical querying patterns frequently tested in analyst interviews.',
-        content:
-          'Master ROW_NUMBER(), RANK(), DENSE_RANK(), LAG()/LEAD(), CTEs (WITH ...), reusable VIEWs, basic STORED PROCEDURE parameters, and top SQL interview patterns (2nd highest salary, running totals, retention cohorts).',
-        videoUrl: 'https://www.youtube.com/watch?v=Ww71knvhQ-s',
-        durationMinutes: 55,
-      },
-    ],
+      'Load customer_orders_schema_and_seed.sql and solve 10 analytical & interview-style SQL queries using JOINs, CTEs, CASE, cohort queries, and Window Functions.',
+    lessons: coreLessonsForModule('mod_m03'),
     resources: [
       {
         id: 'res_m03_01',
@@ -193,36 +174,8 @@ const CURRICULUM_MODULES: SeedModuleInput[] = [
       'Build analytical charts with Matplotlib and Seaborn',
     ],
     practicalExercise:
-      'Load raw_customer_churn_dirty.csv in Pandas, remove duplicates, impute nulls, plot distributions with Seaborn/Matplotlib, and export a clean dataset.',
-    lessons: [
-      {
-        id: 'les_m04_01',
-        title: 'Python Fundamentals, Collections, Control Flow, File & Exception Handling',
-        summary: 'Lists, tuples, dicts, sets, functions, file I/O, and error handling.',
-        content:
-          'Master Python core structures: Lists (ordered mutable), Tuples (immutable), Dictionaries (key-value), Sets (unique items).\nWrap file parsing inside `with open(...)` and `try ... except` blocks.',
-        videoUrl: 'https://www.youtube.com/watch?v=_uQrJ0TkZlc',
-        durationMinutes: 50,
-      },
-      {
-        id: 'les_m04_02',
-        title: 'NumPy, Pandas DataFrames & Data Cleaning / Manipulation',
-        summary: 'Vectorized arrays, DataFrame slicing, missing values, joins, and groupby.',
-        content:
-          'Use `df.isna().sum()`, `df.drop_duplicates()`, `df.fillna()`, `df.groupby()`, and `pd.merge()` to build clean analytical tables.',
-        videoUrl: 'https://www.youtube.com/watch?v=vmEHCJofslg',
-        durationMinutes: 55,
-      },
-      {
-        id: 'les_m04_03',
-        title: 'Visualization in Python with Matplotlib & Seaborn',
-        summary: 'Histograms, bar plots, scatter plots, heatmaps, and figure styling.',
-        content:
-          'Use Matplotlib for fine-grained figure layouts and Seaborn (`sns.histplot`, `sns.boxplot`, `sns.heatmap`) for rapid statistical visualization.',
-        videoUrl: 'https://www.youtube.com/watch?v=UO98lJQ3QGI',
-        durationMinutes: 45,
-      },
-    ],
+      'Load raw_customer_churn_dirty.csv in Pandas, remove duplicates, impute nulls, run groupby/EDA statistical checks, plot distributions with Seaborn/Matplotlib, and export a clean dataset.',
+    lessons: coreLessonsForModule('mod_m04'),
     resources: [
       {
         id: 'res_m04_01',
@@ -299,36 +252,8 @@ const CURRICULUM_MODULES: SeedModuleInput[] = [
       'Create interactive dashboards with filters/slicers and publish to Power BI Service',
     ],
     practicalExercise:
-      'Connect Power BI Desktop to powerbi_regional_sales_fact.csv, model dimensions, write DAX Margin % measures, and publish an interactive executive report.',
-    lessons: [
-      {
-        id: 'les_m06_01',
-        title: 'Power BI Desktop, Data Import, Power Query & Data Modeling',
-        summary: 'ETL cleaning steps and clean 1-to-many Star Schema relationships.',
-        content:
-          'Shape raw tables in Power Query Editor, then connect Dimension tables (1) to Fact tables (*) using single-direction relationships.',
-        videoUrl: 'https://www.youtube.com/watch?v=AGrl-H87pRU',
-        durationMinutes: 50,
-      },
-      {
-        id: 'les_m06_02',
-        title: 'DAX Fundamentals: Measures, Calculated Columns & CALCULATE',
-        summary: 'Filter context vs row context and safe ratio calculations.',
-        content:
-          'Prefer Measures over Calculated Columns for aggregations:\nGross Margin % = DIVIDE([Net Sales] - [Total COGS], [Net Sales], 0).',
-        videoUrl: 'https://www.youtube.com/watch?v=QJw4HkGMOhc',
-        durationMinutes: 55,
-      },
-      {
-        id: 'les_m06_03',
-        title: 'Visualizations, Filters, Slicers, Dashboards & Power BI Service',
-        summary: 'Executive page design, cross-filtering, and publishing workspaces.',
-        content:
-          'Design clean report grids with KPI cards, slicers, drill-through filters, and publish to Power BI Service with scheduled refreshes.',
-        videoUrl: 'https://www.youtube.com/watch?v=c7L9V7oGRxs',
-        durationMinutes: 45,
-      },
-    ],
+      'Connect Power BI Desktop to powerbi_regional_sales_fact.csv, model a Star Schema with Dim_Date, write DAX Margin % & Time Intelligence measures, and publish an interactive executive report.',
+    lessons: coreLessonsForModule('mod_m06'),
     resources: [
       {
         id: 'res_m06_01',
@@ -587,14 +512,15 @@ async function runInitialCurriculumSeed(
       await flushIfNeeded();
 
       mod.lessons.forEach((les, idx) => {
+        const detailed = DETAILED_LESSONS[les.id];
         batch.set(doc(db, 'lessons', les.id), {
           moduleId: mod.id,
           weekNumber: mod.weekNumber,
           title: les.title,
-          summary: les.summary,
-          content: les.content,
-          videoUrl: les.videoUrl,
-          durationMinutes: les.durationMinutes,
+          summary: (detailed?.summary || les.summary).slice(0, 1000),
+          content: (detailed?.content || les.content).slice(0, 15000),
+          videoUrl: '',
+          durationMinutes: detailed?.durationMinutes || les.durationMinutes,
           orderIndex: idx + 1,
           isPublished: true,
           createdAt: serverTimestamp(),
@@ -1147,6 +1073,308 @@ async function runInitialCurriculumSeed(
       opCount++;
     }
 
+    // 7. 8-Module Interactive Excel Course (seeded in same batch before curriculum_v2 lock)
+    batch.set(doc(db, 'internship_programs', EXCEL_COURSE_PROGRAM_ID), {
+      title: 'Excel Training Course (Beginner to Advanced · 8 Modules)',
+      description:
+        'Complete 2-week (14-day) hands-on Microsoft Excel Data Analyst course covering Excel Basics, Basic Formulas, Logical Functions, Lookup Functions, Data Cleaning, Conditional Functions, Pivot Tables & Data Analysis, and Executive Dashboard Development.',
+      durationWeeks: 2,
+      organizationName: 'DataCraft Analytics Academy',
+      authorizedSignatory: 'Priti Gaikwad, Lead Analytics Director',
+      isActive: true,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    opCount++;
+    await flushIfNeeded();
+
+    for (const mod of EXCEL_COURSE_MODULES) {
+      batch.set(doc(db, 'modules', mod.id), {
+        programId: mod.programId,
+        weekNumber: mod.weekNumber,
+        title: mod.title.slice(0, 180),
+        description: mod.description.slice(0, 2500),
+        objectives: mod.objectives.slice(0, 20),
+        practicalExercise: mod.practicalExercise.slice(0, 2500),
+        orderIndex: mod.orderIndex,
+        isPublished: true,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      opCount++;
+      await flushIfNeeded();
+    }
+
+    for (const les of EXCEL_COURSE_LESSONS) {
+      batch.set(doc(db, 'lessons', les.id), {
+        moduleId: les.moduleId,
+        weekNumber: les.weekNumber,
+        title: les.title.slice(0, 180),
+        summary: les.summary.slice(0, 1000),
+        content: les.content.slice(0, 15000),
+        videoUrl: (les.videoUrl || '').slice(0, 500),
+        durationMinutes: les.durationMinutes || 30,
+        orderIndex: les.orderIndex || 1,
+        isPublished: true,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      opCount++;
+      await flushIfNeeded();
+    }
+
+    for (const res of EXCEL_COURSE_RESOURCES) {
+      batch.set(doc(db, 'lesson_resources', res.id), {
+        lessonId: res.lessonId || '',
+        moduleId: res.moduleId,
+        title: res.title.slice(0, 180),
+        resourceType: res.resourceType,
+        fileUrl: res.fileUrl.slice(0, 600),
+        fileName: res.fileName.slice(0, 200),
+        isPublished: true,
+        createdAt: serverTimestamp(),
+      });
+      opCount++;
+      await flushIfNeeded();
+    }
+
+    for (const a of EXCEL_COURSE_ASSIGNMENTS) {
+      batch.set(doc(db, 'assignments', a.id), {
+        title: a.title.slice(0, 180),
+        instructions: a.instructions.slice(0, 6000),
+        moduleId: a.moduleId,
+        weekNumber: a.weekNumber,
+        dueDate: a.dueDate.slice(0, 40),
+        maxMarks: a.maxMarks,
+        tasks: a.tasks.slice(0, 25),
+        submissionsEnabled: true,
+        assignedToAll: true,
+        assignedStudentUids: [],
+        isPublished: true,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      opCount++;
+      await flushIfNeeded();
+    }
+
+    for (const af of EXCEL_COURSE_ASSIGNMENT_FILES) {
+      batch.set(doc(db, 'assignment_files', af.id), {
+        assignmentId: af.assignmentId,
+        title: af.title.slice(0, 180),
+        fileName: af.fileName.slice(0, 200),
+        fileType: af.fileType.slice(0, 80),
+        fileUrl: af.fileUrl.slice(0, 600),
+        fileSize: af.fileSize,
+        isPublished: true,
+        createdAt: serverTimestamp(),
+      });
+      opCount++;
+      await flushIfNeeded();
+    }
+
+    for (const p of EXCEL_COURSE_PROJECTS) {
+      batch.set(doc(db, 'projects', p.id), {
+        title: p.title.slice(0, 180),
+        description: p.description.slice(0, 3000),
+        tools: p.tools.slice(0, 12),
+        deliverables: p.deliverables.slice(0, 20),
+        datasetUrl: p.datasetUrl.slice(0, 600),
+        datasetName: p.datasetName.slice(0, 200),
+        dueDate: p.dueDate.slice(0, 40),
+        maxMarks: p.maxMarks,
+        isPublished: true,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      opCount++;
+      await flushIfNeeded();
+    }
+
+    for (const qz of EXCEL_COURSE_QUIZZES) {
+      batch.set(doc(db, 'quizzes', qz.id), {
+        title: qz.title.slice(0, 180),
+        description: qz.description.slice(0, 1500),
+        weekNumber: qz.weekNumber,
+        moduleId: qz.moduleId,
+        durationMinutes: qz.durationMinutes,
+        passingPercentage: qz.passingPercentage,
+        isPublished: true,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      opCount++;
+      await flushIfNeeded();
+    }
+
+    for (const qq of EXCEL_COURSE_QUESTIONS) {
+      batch.set(doc(db, 'quiz_questions', qq.id), {
+        quizId: qq.quizId,
+        questionType: qq.questionType,
+        prompt: qq.prompt.slice(0, 1500),
+        options: qq.options.slice(0, 6),
+        correctIndex: qq.correctIndex,
+        explanation: qq.explanation.slice(0, 1500),
+        points: qq.points,
+        orderIndex: qq.orderIndex,
+        isPublished: true,
+        createdAt: serverTimestamp(),
+      });
+      opCount++;
+      await flushIfNeeded();
+    }
+
+    // 8. 8-Module Interactive Power BI Course (seeded in same batch before curriculum_v2 lock)
+    batch.set(doc(db, 'internship_programs', POWERBI_COURSE_PROGRAM_ID), {
+      title: 'Power BI Training Course (Beginner to Advanced · 8 Modules)',
+      description:
+        'Complete 2-week (14-day) hands-on Microsoft Power BI Data Analyst course covering Data Import, Power Query, Star Schema Data Modeling, DAX Measures & Time Intelligence, Dashboard Visualization, and Power BI Service / RLS.',
+      durationWeeks: 2,
+      organizationName: 'DataCraft Analytics Academy',
+      authorizedSignatory: 'Priti Gaikwad, Lead Analytics Director',
+      isActive: true,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    opCount++;
+    await flushIfNeeded();
+
+    for (const mod of POWERBI_COURSE_MODULES) {
+      batch.set(doc(db, 'modules', mod.id), {
+        programId: mod.programId,
+        weekNumber: mod.weekNumber,
+        title: mod.title.slice(0, 180),
+        description: mod.description.slice(0, 2500),
+        objectives: mod.objectives.slice(0, 20),
+        practicalExercise: mod.practicalExercise.slice(0, 2500),
+        orderIndex: mod.orderIndex,
+        isPublished: true,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      opCount++;
+      await flushIfNeeded();
+    }
+
+    for (const les of POWERBI_COURSE_LESSONS) {
+      batch.set(doc(db, 'lessons', les.id), {
+        moduleId: les.moduleId,
+        weekNumber: les.weekNumber,
+        title: les.title.slice(0, 180),
+        summary: les.summary.slice(0, 1000),
+        content: les.content.slice(0, 15000),
+        videoUrl: (les.videoUrl || '').slice(0, 500),
+        durationMinutes: les.durationMinutes || 35,
+        orderIndex: les.orderIndex || 1,
+        isPublished: true,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      opCount++;
+      await flushIfNeeded();
+    }
+
+    for (const res of POWERBI_COURSE_RESOURCES) {
+      batch.set(doc(db, 'lesson_resources', res.id), {
+        lessonId: res.lessonId || '',
+        moduleId: res.moduleId,
+        title: res.title.slice(0, 180),
+        resourceType: res.resourceType,
+        fileUrl: res.fileUrl.slice(0, 600),
+        fileName: res.fileName.slice(0, 200),
+        isPublished: true,
+        createdAt: serverTimestamp(),
+      });
+      opCount++;
+      await flushIfNeeded();
+    }
+
+    for (const a of POWERBI_COURSE_ASSIGNMENTS) {
+      batch.set(doc(db, 'assignments', a.id), {
+        title: a.title.slice(0, 180),
+        instructions: a.instructions.slice(0, 6000),
+        moduleId: a.moduleId,
+        weekNumber: a.weekNumber,
+        dueDate: a.dueDate.slice(0, 40),
+        maxMarks: a.maxMarks,
+        tasks: a.tasks.slice(0, 25),
+        submissionsEnabled: true,
+        assignedToAll: true,
+        assignedStudentUids: [],
+        isPublished: true,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      opCount++;
+      await flushIfNeeded();
+    }
+
+    for (const af of POWERBI_COURSE_ASSIGNMENT_FILES) {
+      batch.set(doc(db, 'assignment_files', af.id), {
+        assignmentId: af.assignmentId,
+        title: af.title.slice(0, 180),
+        fileName: af.fileName.slice(0, 200),
+        fileType: af.fileType.slice(0, 80),
+        fileUrl: af.fileUrl.slice(0, 600),
+        fileSize: af.fileSize,
+        isPublished: true,
+        createdAt: serverTimestamp(),
+      });
+      opCount++;
+      await flushIfNeeded();
+    }
+
+    for (const p of POWERBI_COURSE_PROJECTS) {
+      batch.set(doc(db, 'projects', p.id), {
+        title: p.title.slice(0, 180),
+        description: p.description.slice(0, 3000),
+        tools: p.tools.slice(0, 12),
+        deliverables: p.deliverables.slice(0, 20),
+        datasetUrl: p.datasetUrl.slice(0, 600),
+        datasetName: p.datasetName.slice(0, 200),
+        dueDate: p.dueDate.slice(0, 40),
+        maxMarks: p.maxMarks,
+        isPublished: true,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      opCount++;
+      await flushIfNeeded();
+    }
+
+    for (const qz of POWERBI_COURSE_QUIZZES) {
+      batch.set(doc(db, 'quizzes', qz.id), {
+        title: qz.title.slice(0, 180),
+        description: qz.description.slice(0, 1500),
+        weekNumber: qz.weekNumber,
+        moduleId: qz.moduleId,
+        durationMinutes: qz.durationMinutes,
+        passingPercentage: qz.passingPercentage,
+        isPublished: true,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      opCount++;
+      await flushIfNeeded();
+    }
+
+    for (const qq of POWERBI_COURSE_QUESTIONS) {
+      batch.set(doc(db, 'quiz_questions', qq.id), {
+        quizId: qq.quizId,
+        questionType: qq.questionType,
+        prompt: qq.prompt.slice(0, 1500),
+        options: qq.options.slice(0, 6),
+        correctIndex: qq.correctIndex,
+        explanation: qq.explanation.slice(0, 1500),
+        points: qq.points,
+        orderIndex: qq.orderIndex,
+        isPublished: true,
+        createdAt: serverTimestamp(),
+      });
+      opCount++;
+      await flushIfNeeded();
+    }
+
     batch.set(metaRef, {
       seededAt: serverTimestamp(),
       seededBy: callerUid,
@@ -1156,9 +1384,564 @@ async function runInitialCurriculumSeed(
     await batch.commit();
     return {
       seeded: true,
-      message: '10-Module Job-Ready Data Analyst curriculum, 5 assignments, 7 projects, and assessments initialized.',
+      message:
+        '10-Module Data Analyst curriculum + 8-Module Excel Course + 8-Module Power BI Course initialized.',
     };
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, 'curriculum_seed_v2');
+  }
+}
+
+export async function syncDetailedTextCurriculum(
+  callerUid: string
+): Promise<{ seeded: boolean; message: string }> {
+  const metaRef = doc(db, 'system_meta', 'curriculum_v2');
+  try {
+    const metaSnap = await getDoc(metaRef);
+    if (!metaSnap.exists()) {
+      return await seedInitialCurriculum(callerUid);
+    }
+
+    let batch = writeBatch(db);
+    let opCount = 0;
+
+    const flushIfNeeded = async () => {
+      if (opCount >= 400) {
+        await batch.commit();
+        batch = writeBatch(db);
+        opCount = 0;
+      }
+    };
+
+    for (const mod of CURRICULUM_MODULES) {
+      const modRef = doc(db, 'modules', mod.id);
+      const modSnap = await getDoc(modRef);
+      const modPayload = {
+        programId: V2_PROGRAM_ID,
+        weekNumber: mod.weekNumber,
+        title: mod.title,
+        description: mod.description,
+        objectives: mod.objectives,
+        practicalExercise: mod.practicalExercise,
+        orderIndex: mod.weekNumber,
+        isPublished: true,
+        updatedAt: serverTimestamp(),
+      };
+      if (modSnap.exists()) {
+        batch.update(modRef, modPayload);
+      } else {
+        batch.set(modRef, { ...modPayload, createdAt: serverTimestamp() });
+      }
+      opCount++;
+      await flushIfNeeded();
+
+      for (let idx = 0; idx < mod.lessons.length; idx++) {
+        const les = mod.lessons[idx];
+        const detailed = DETAILED_LESSONS[les.id];
+        const lesRef = doc(db, 'lessons', les.id);
+        const lesSnap = await getDoc(lesRef);
+        const lesPayload = {
+          moduleId: mod.id,
+          weekNumber: mod.weekNumber,
+          title: les.title,
+          summary: (detailed?.summary || les.summary).slice(0, 1000),
+          content: (detailed?.content || les.content).slice(0, 15000),
+          videoUrl: '',
+          durationMinutes: detailed?.durationMinutes || les.durationMinutes,
+          orderIndex: idx + 1,
+          isPublished: true,
+          updatedAt: serverTimestamp(),
+        };
+        if (lesSnap.exists()) {
+          batch.update(lesRef, lesPayload);
+        } else {
+          batch.set(lesRef, { ...lesPayload, createdAt: serverTimestamp() });
+        }
+        opCount++;
+        await flushIfNeeded();
+      }
+    }
+
+    batch.update(metaRef, {
+      seededAt: serverTimestamp(),
+      seededBy: callerUid,
+      version: 5,
+    });
+    await batch.commit();
+
+    await seedExcelCourseCurriculum(callerUid, { overwriteExisting: true });
+    await seedPowerBICourseCurriculum(callerUid, { overwriteExisting: true });
+
+    return {
+      seeded: true,
+      message:
+        'Detailed 10-module Data Analyst syllabus + 8-module Excel Course + 8-module Power BI Course synchronized to Firestore.',
+    };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, 'curriculum_sync_text_v3');
+  }
+}
+
+let inFlightExcelSeed: Promise<{ seeded: boolean; message: string }> | null = null;
+
+export async function seedExcelCourseCurriculum(
+  callerUid: string,
+  options?: { overwriteExisting?: boolean }
+): Promise<{ seeded: boolean; message: string }> {
+  if (inFlightExcelSeed && !options?.overwriteExisting) {
+    return inFlightExcelSeed;
+  }
+  const run = runExcelCourseSeed(callerUid, options);
+  if (!options?.overwriteExisting) {
+    inFlightExcelSeed = run;
+  }
+  try {
+    return await run;
+  } finally {
+    if (!options?.overwriteExisting) {
+      inFlightExcelSeed = null;
+    }
+  }
+}
+
+async function runExcelCourseSeed(
+  callerUid: string,
+  options?: { overwriteExisting?: boolean }
+): Promise<{ seeded: boolean; message: string }> {
+  const excelMetaRef = doc(db, 'system_meta', 'excel_course_v1');
+  if (!options?.overwriteExisting) {
+    try {
+      const snap = await getDoc(excelMetaRef);
+      if (snap.exists()) {
+        return { seeded: false, message: '8-Module Excel Course is already synced.' };
+      }
+    } catch {
+      // Proceed for admins if meta check was missing
+    }
+  }
+
+  try {
+    let batch = writeBatch(db);
+    let opCount = 0;
+
+    const flushIfNeeded = async () => {
+      if (opCount >= 380) {
+        await batch.commit();
+        batch = writeBatch(db);
+        opCount = 0;
+      }
+    };
+
+    const upsert = async (
+      colName: string,
+      docId: string,
+      payload: Record<string, unknown>,
+      optionsArg?: { hasUpdatedAt?: boolean }
+    ) => {
+      const ref = doc(db, colName, docId);
+      const snap = await getDoc(ref);
+      if (snap.exists()) {
+        if (optionsArg?.hasUpdatedAt !== false) {
+          batch.update(ref, { ...payload, updatedAt: serverTimestamp() });
+        } else {
+          batch.update(ref, payload);
+        }
+      } else {
+        const timestamps: Record<string, unknown> = { createdAt: serverTimestamp() };
+        if (optionsArg?.hasUpdatedAt !== false) {
+          timestamps.updatedAt = serverTimestamp();
+        }
+        batch.set(ref, { ...payload, ...timestamps });
+      }
+      opCount++;
+      await flushIfNeeded();
+    };
+
+    await upsert('internship_programs', EXCEL_COURSE_PROGRAM_ID, {
+      title: 'Excel Training Course (Beginner to Advanced · 8 Modules)',
+      description:
+        'Complete 2-week (14-day) hands-on Microsoft Excel Data Analyst course covering Excel Basics, Basic Formulas, Logical Functions, Lookup Functions, Data Cleaning, Conditional Functions, Pivot Tables & Data Analysis, and Executive Dashboard Development.',
+      durationWeeks: 2,
+      organizationName: 'DataCraft Analytics Academy',
+      authorizedSignatory: 'Priti Gaikwad, Lead Analytics Director',
+      isActive: true,
+    });
+
+    for (const mod of EXCEL_COURSE_MODULES) {
+      await upsert('modules', mod.id, {
+        programId: mod.programId,
+        weekNumber: mod.weekNumber,
+        title: mod.title.slice(0, 180),
+        description: mod.description.slice(0, 2500),
+        objectives: mod.objectives.slice(0, 20),
+        practicalExercise: mod.practicalExercise.slice(0, 2500),
+        orderIndex: mod.orderIndex,
+        isPublished: mod.isPublished,
+      });
+    }
+
+    for (const les of EXCEL_COURSE_LESSONS) {
+      await upsert('lessons', les.id, {
+        moduleId: les.moduleId,
+        weekNumber: les.weekNumber,
+        title: les.title.slice(0, 180),
+        summary: les.summary.slice(0, 1000),
+        content: les.content.slice(0, 15000),
+        videoUrl: (les.videoUrl || '').slice(0, 500),
+        durationMinutes: les.durationMinutes || 30,
+        orderIndex: les.orderIndex || 1,
+        isPublished: les.isPublished,
+      });
+    }
+
+    for (const res of EXCEL_COURSE_RESOURCES) {
+      await upsert(
+        'lesson_resources',
+        res.id,
+        {
+          lessonId: res.lessonId || '',
+          moduleId: res.moduleId,
+          title: res.title.slice(0, 180),
+          resourceType: res.resourceType,
+          fileUrl: res.fileUrl.slice(0, 600),
+          fileName: res.fileName.slice(0, 200),
+          isPublished: res.isPublished,
+        },
+        { hasUpdatedAt: false }
+      );
+    }
+
+    for (const a of EXCEL_COURSE_ASSIGNMENTS) {
+      await upsert('assignments', a.id, {
+        title: a.title.slice(0, 180),
+        instructions: a.instructions.slice(0, 6000),
+        moduleId: a.moduleId,
+        weekNumber: a.weekNumber,
+        dueDate: a.dueDate.slice(0, 40),
+        maxMarks: a.maxMarks,
+        tasks: a.tasks.slice(0, 25),
+        submissionsEnabled: a.submissionsEnabled,
+        assignedToAll: a.assignedToAll,
+        assignedStudentUids: a.assignedStudentUids.slice(0, 200),
+        isPublished: a.isPublished,
+      });
+    }
+
+    for (const af of EXCEL_COURSE_ASSIGNMENT_FILES) {
+      await upsert(
+        'assignment_files',
+        af.id,
+        {
+          assignmentId: af.assignmentId,
+          title: af.title.slice(0, 180),
+          fileName: af.fileName.slice(0, 200),
+          fileType: af.fileType.slice(0, 80),
+          fileUrl: af.fileUrl.slice(0, 600),
+          fileSize: af.fileSize,
+          isPublished: af.isPublished,
+        },
+        { hasUpdatedAt: false }
+      );
+    }
+
+    for (const p of EXCEL_COURSE_PROJECTS) {
+      await upsert('projects', p.id, {
+        title: p.title.slice(0, 180),
+        description: p.description.slice(0, 3000),
+        tools: p.tools.slice(0, 12),
+        deliverables: p.deliverables.slice(0, 20),
+        datasetUrl: p.datasetUrl.slice(0, 600),
+        datasetName: p.datasetName.slice(0, 200),
+        dueDate: p.dueDate.slice(0, 40),
+        maxMarks: p.maxMarks,
+        isPublished: p.isPublished,
+      });
+    }
+
+    for (const qz of EXCEL_COURSE_QUIZZES) {
+      await upsert('quizzes', qz.id, {
+        title: qz.title.slice(0, 180),
+        description: qz.description.slice(0, 1500),
+        weekNumber: qz.weekNumber,
+        moduleId: qz.moduleId,
+        durationMinutes: qz.durationMinutes,
+        passingPercentage: qz.passingPercentage,
+        isPublished: qz.isPublished,
+      });
+    }
+
+    for (const qq of EXCEL_COURSE_QUESTIONS) {
+      await upsert(
+        'quiz_questions',
+        qq.id,
+        {
+          quizId: qq.quizId,
+          questionType: qq.questionType,
+          prompt: qq.prompt.slice(0, 1500),
+          options: qq.options.slice(0, 6),
+          correctIndex: qq.correctIndex,
+          explanation: qq.explanation.slice(0, 1500),
+          points: qq.points,
+          orderIndex: qq.orderIndex,
+          isPublished: qq.isPublished,
+        },
+        { hasUpdatedAt: false }
+      );
+    }
+
+    const metaSnap = await getDoc(excelMetaRef);
+    if (metaSnap.exists()) {
+      batch.update(excelMetaRef, {
+        seededAt: serverTimestamp(),
+        seededBy: callerUid,
+        version: 1,
+      });
+    } else {
+      batch.set(excelMetaRef, {
+        seededAt: serverTimestamp(),
+        seededBy: callerUid,
+        version: 1,
+      });
+    }
+
+    await batch.commit();
+    return {
+      seeded: true,
+      message: '8-Module Excel Course (16 lessons, 8 quizzes, 4 assignments, 4 projects) synced to Firestore.',
+    };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, 'excel_course_seed_v1');
+  }
+}
+
+let inFlightPowerBISeed: Promise<{ seeded: boolean; message: string }> | null = null;
+
+export async function seedPowerBICourseCurriculum(
+  callerUid: string,
+  options?: { overwriteExisting?: boolean }
+): Promise<{ seeded: boolean; message: string }> {
+  if (inFlightPowerBISeed && !options?.overwriteExisting) {
+    return inFlightPowerBISeed;
+  }
+  const run = runPowerBICourseSeed(callerUid, options);
+  if (!options?.overwriteExisting) {
+    inFlightPowerBISeed = run;
+  }
+  try {
+    return await run;
+  } finally {
+    if (!options?.overwriteExisting) {
+      inFlightPowerBISeed = null;
+    }
+  }
+}
+
+async function runPowerBICourseSeed(
+  callerUid: string,
+  options?: { overwriteExisting?: boolean }
+): Promise<{ seeded: boolean; message: string }> {
+  const pbiMetaRef = doc(db, 'system_meta', 'powerbi_course_v1');
+  if (!options?.overwriteExisting) {
+    try {
+      const snap = await getDoc(pbiMetaRef);
+      if (snap.exists()) {
+        return { seeded: false, message: '8-Module Power BI Course is already synced.' };
+      }
+    } catch {
+      // Proceed for admins if meta check was missing
+    }
+  }
+
+  try {
+    let batch = writeBatch(db);
+    let opCount = 0;
+
+    const flushIfNeeded = async () => {
+      if (opCount >= 380) {
+        await batch.commit();
+        batch = writeBatch(db);
+        opCount = 0;
+      }
+    };
+
+    const upsert = async (
+      colName: string,
+      docId: string,
+      payload: Record<string, unknown>,
+      optionsArg?: { hasUpdatedAt?: boolean }
+    ) => {
+      const ref = doc(db, colName, docId);
+      const snap = await getDoc(ref);
+      if (snap.exists()) {
+        if (optionsArg?.hasUpdatedAt !== false) {
+          batch.update(ref, { ...payload, updatedAt: serverTimestamp() });
+        } else {
+          batch.update(ref, payload);
+        }
+      } else {
+        const timestamps: Record<string, unknown> = { createdAt: serverTimestamp() };
+        if (optionsArg?.hasUpdatedAt !== false) {
+          timestamps.updatedAt = serverTimestamp();
+        }
+        batch.set(ref, { ...payload, ...timestamps });
+      }
+      opCount++;
+      await flushIfNeeded();
+    };
+
+    await upsert('internship_programs', POWERBI_COURSE_PROGRAM_ID, {
+      title: 'Power BI Training Course (Beginner to Advanced · 8 Modules)',
+      description:
+        'Complete 2-week (14-day) hands-on Microsoft Power BI Data Analyst course covering Data Import, Power Query, Star Schema Data Modeling, DAX Measures & Time Intelligence, Dashboard Visualization, and Power BI Service / RLS.',
+      durationWeeks: 2,
+      organizationName: 'DataCraft Analytics Academy',
+      authorizedSignatory: 'Priti Gaikwad, Lead Analytics Director',
+      isActive: true,
+    });
+
+    for (const mod of POWERBI_COURSE_MODULES) {
+      await upsert('modules', mod.id, {
+        programId: mod.programId,
+        weekNumber: mod.weekNumber,
+        title: mod.title.slice(0, 180),
+        description: mod.description.slice(0, 2500),
+        objectives: mod.objectives.slice(0, 20),
+        practicalExercise: mod.practicalExercise.slice(0, 2500),
+        orderIndex: mod.orderIndex,
+        isPublished: mod.isPublished,
+      });
+    }
+
+    for (const les of POWERBI_COURSE_LESSONS) {
+      await upsert('lessons', les.id, {
+        moduleId: les.moduleId,
+        weekNumber: les.weekNumber,
+        title: les.title.slice(0, 180),
+        summary: les.summary.slice(0, 1000),
+        content: les.content.slice(0, 15000),
+        videoUrl: (les.videoUrl || '').slice(0, 500),
+        durationMinutes: les.durationMinutes || 35,
+        orderIndex: les.orderIndex || 1,
+        isPublished: les.isPublished,
+      });
+    }
+
+    for (const res of POWERBI_COURSE_RESOURCES) {
+      await upsert(
+        'lesson_resources',
+        res.id,
+        {
+          lessonId: res.lessonId || '',
+          moduleId: res.moduleId,
+          title: res.title.slice(0, 180),
+          resourceType: res.resourceType,
+          fileUrl: res.fileUrl.slice(0, 600),
+          fileName: res.fileName.slice(0, 200),
+          isPublished: res.isPublished,
+        },
+        { hasUpdatedAt: false }
+      );
+    }
+
+    for (const a of POWERBI_COURSE_ASSIGNMENTS) {
+      await upsert('assignments', a.id, {
+        title: a.title.slice(0, 180),
+        instructions: a.instructions.slice(0, 6000),
+        moduleId: a.moduleId,
+        weekNumber: a.weekNumber,
+        dueDate: a.dueDate.slice(0, 40),
+        maxMarks: a.maxMarks,
+        tasks: a.tasks.slice(0, 25),
+        submissionsEnabled: a.submissionsEnabled,
+        assignedToAll: a.assignedToAll,
+        assignedStudentUids: a.assignedStudentUids.slice(0, 200),
+        isPublished: a.isPublished,
+      });
+    }
+
+    for (const af of POWERBI_COURSE_ASSIGNMENT_FILES) {
+      await upsert(
+        'assignment_files',
+        af.id,
+        {
+          assignmentId: af.assignmentId,
+          title: af.title.slice(0, 180),
+          fileName: af.fileName.slice(0, 200),
+          fileType: af.fileType.slice(0, 80),
+          fileUrl: af.fileUrl.slice(0, 600),
+          fileSize: af.fileSize,
+          isPublished: af.isPublished,
+        },
+        { hasUpdatedAt: false }
+      );
+    }
+
+    for (const p of POWERBI_COURSE_PROJECTS) {
+      await upsert('projects', p.id, {
+        title: p.title.slice(0, 180),
+        description: p.description.slice(0, 3000),
+        tools: p.tools.slice(0, 12),
+        deliverables: p.deliverables.slice(0, 20),
+        datasetUrl: p.datasetUrl.slice(0, 600),
+        datasetName: p.datasetName.slice(0, 200),
+        dueDate: p.dueDate.slice(0, 40),
+        maxMarks: p.maxMarks,
+        isPublished: p.isPublished,
+      });
+    }
+
+    for (const qz of POWERBI_COURSE_QUIZZES) {
+      await upsert('quizzes', qz.id, {
+        title: qz.title.slice(0, 180),
+        description: qz.description.slice(0, 1500),
+        weekNumber: qz.weekNumber,
+        moduleId: qz.moduleId,
+        durationMinutes: qz.durationMinutes,
+        passingPercentage: qz.passingPercentage,
+        isPublished: qz.isPublished,
+      });
+    }
+
+    for (const qq of POWERBI_COURSE_QUESTIONS) {
+      await upsert(
+        'quiz_questions',
+        qq.id,
+        {
+          quizId: qq.quizId,
+          questionType: qq.questionType,
+          prompt: qq.prompt.slice(0, 1500),
+          options: qq.options.slice(0, 6),
+          correctIndex: qq.correctIndex,
+          explanation: qq.explanation.slice(0, 1500),
+          points: qq.points,
+          orderIndex: qq.orderIndex,
+          isPublished: qq.isPublished,
+        },
+        { hasUpdatedAt: false }
+      );
+    }
+
+    const metaSnap = await getDoc(pbiMetaRef);
+    if (metaSnap.exists()) {
+      batch.update(pbiMetaRef, {
+        seededAt: serverTimestamp(),
+        seededBy: callerUid,
+        version: 1,
+      });
+    } else {
+      batch.set(pbiMetaRef, {
+        seededAt: serverTimestamp(),
+        seededBy: callerUid,
+        version: 1,
+      });
+    }
+
+    await batch.commit();
+    return {
+      seeded: true,
+      message: '8-Module Power BI Course (16 lessons, 8 quizzes, 4 assignments, 4 projects) synced to Firestore.',
+    };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, 'powerbi_course_seed_v1');
   }
 }

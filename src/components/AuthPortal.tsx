@@ -13,8 +13,8 @@ import {
   UserPlus,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import { CourseFlowDiagram } from './CourseFlowDiagram';
-import { SixMonthRoadmapCard, ToolsYouLearnGrid } from './ProgramShowcaseBlocks';
+import firebaseConfig from '../../firebase-applet-config.json';
+import { ToolsYouLearnGrid } from './ProgramShowcaseBlocks';
 
 type AuthMode = 'student_login' | 'student_register' | 'admin_login' | 'forgot_password';
 
@@ -68,6 +68,12 @@ export function AuthPortal({ onOpenVerify, resetOobCode }: AuthPortalProps) {
     }
     if (raw.includes('auth/popup-closed-by-user')) {
       return 'Sign-in popup was closed before completing authentication.';
+    }
+    if (raw.includes('auth/popup-blocked')) {
+      return 'Sign-in popup was blocked by your browser. Please allow popups for this site and try again.';
+    }
+    if (raw.includes('auth/unauthorized-domain')) {
+      return `Domain "${window.location.hostname}" is not yet authorized in Firebase Authentication. Add it under Firebase Console → Authentication → Settings → Authorized domains.`;
     }
     return raw;
   };
@@ -326,7 +332,7 @@ export function AuthPortal({ onOpenVerify, resetOobCode }: AuthPortalProps) {
               <div className="mb-5 p-3.5 rounded-lg bg-indigo-50 border border-indigo-200 text-xs text-indigo-900 leading-relaxed">
                 <p className="font-semibold mb-1">How to enable Email/Password in Firebase Console:</p>
                 <ol className="list-decimal pl-4 space-y-1">
-                  <li>Open Firebase Console for project <span className="font-mono">extended-impact-kpjks</span>.</li>
+                  <li>Open Firebase Console for project <span className="font-mono">{firebaseConfig.projectId}</span>.</li>
                   <li>Navigate to Authentication → Sign-in method → Add new provider → Email/Password.</li>
                   <li>Enable Email/Password and save. Meanwhile, Google Sign-In works immediately below.</li>
                 </ol>
@@ -348,8 +354,27 @@ export function AuthPortal({ onOpenVerify, resetOobCode }: AuthPortalProps) {
                     Student Portal Sign In
                   </h2>
                   <p className="text-xs text-slate-500 mt-1">
-                    Access your curriculum, practical labs, projects, and progress tracker.
+                    Access your detailed syllabus, datasets, projects, and certificate tracker.
                   </p>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={loadingAction}
+                  onClick={() => handleGoogleSignIn('student')}
+                  className="w-full py-2.5 px-4 text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-60 rounded-lg transition-colors flex items-center justify-center gap-2"
+                >
+                  <BarChart3 className="w-4 h-4" />
+                  Continue with Google (Recommended)
+                </button>
+
+                <div className="relative my-3">
+                  <div className="absolute inset-0 flex items-center">
+                    <div className="w-full border-t border-slate-200" />
+                  </div>
+                  <div className="relative flex justify-center text-xs">
+                    <span className="bg-white px-3 text-slate-400">or sign in with email</span>
+                  </div>
                 </div>
 
                 <div>
@@ -407,28 +432,9 @@ export function AuthPortal({ onOpenVerify, resetOobCode }: AuthPortalProps) {
                 <button
                   type="submit"
                   disabled={loadingAction}
-                  className="w-full py-2.5 px-4 text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-60 rounded-lg transition-colors"
+                  className="w-full py-2.5 px-4 text-sm font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 disabled:opacity-60 rounded-lg transition-colors"
                 >
-                  {loadingAction ? 'Signing in...' : 'Sign In as Student'}
-                </button>
-
-                <div className="relative my-4">
-                  <div className="absolute inset-0 flex items-center">
-                    <div className="w-full border-t border-slate-200" />
-                  </div>
-                  <div className="relative flex justify-center text-xs">
-                    <span className="bg-white px-3 text-slate-400">or continue with</span>
-                  </div>
-                </div>
-
-                <button
-                  type="button"
-                  disabled={loadingAction}
-                  onClick={() => handleGoogleSignIn('student')}
-                  className="w-full py-2.5 px-4 text-sm font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg transition-colors flex items-center justify-center gap-2"
-                >
-                  <BarChart3 className="w-4 h-4 text-blue-600" />
-                  Continue with Google
+                  {loadingAction ? 'Signing in...' : 'Sign In with Email'}
                 </button>
               </form>
             )}
@@ -693,19 +699,8 @@ export function AuthPortal({ onOpenVerify, resetOobCode }: AuthPortalProps) {
       </main>
 
       <section className="bg-slate-50 border-t border-slate-200 px-6 sm:px-10 py-10">
-        <div className="max-w-5xl mx-auto space-y-8">
+        <div className="max-w-5xl mx-auto">
           <ToolsYouLearnGrid />
-          <SixMonthRoadmapCard />
-          <CourseFlowDiagram
-            compact
-            counts={{
-              programs: 1,
-              modules: 10,
-              lessons: 24,
-              assignments: 5,
-              projects: 7,
-            }}
-          />
         </div>
       </section>
     </div>

@@ -34,6 +34,29 @@ import {
   UserProfile,
 } from '../types/portal';
 import { DEFAULT_PROGRAM_ID } from './seedData';
+import { CORE_SUBJECT_LESSONS } from './coreSubjectsSyllabus';
+import {
+  EXCEL_COURSE_ASSIGNMENTS,
+  EXCEL_COURSE_ASSIGNMENT_FILES,
+  EXCEL_COURSE_LESSONS,
+  EXCEL_COURSE_MODULES,
+  EXCEL_COURSE_PROGRAM_ID,
+  EXCEL_COURSE_PROJECTS,
+  EXCEL_COURSE_QUESTIONS,
+  EXCEL_COURSE_QUIZZES,
+  EXCEL_COURSE_RESOURCES,
+} from './excelCourseData';
+import {
+  POWERBI_COURSE_ASSIGNMENTS,
+  POWERBI_COURSE_ASSIGNMENT_FILES,
+  POWERBI_COURSE_LESSONS,
+  POWERBI_COURSE_MODULES,
+  POWERBI_COURSE_PROGRAM_ID,
+  POWERBI_COURSE_PROJECTS,
+  POWERBI_COURSE_QUESTIONS,
+  POWERBI_COURSE_QUIZZES,
+  POWERBI_COURSE_RESOURCES,
+} from './powerBICourseData';
 
 export function makeSafeId(prefix: string): string {
   const rand = Math.random().toString(36).slice(2, 8);
@@ -228,12 +251,36 @@ export async function fetchPrograms(isAdmin: boolean): Promise<InternshipProgram
       ? query(collection(db, 'internship_programs'), limit(50))
       : query(collection(db, 'internship_programs'), where('isActive', '==', true), limit(50));
     const snap = await getDocs(q);
-    const items = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<InternshipProgram, 'id'>) }));
-    return preferV2Records(
-      items,
+    const items = preferV2Records(
+      snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<InternshipProgram, 'id'>) })),
       (id) => id === 'prog_data_analyst_v2',
       (id) => id === 'prog_data_analyst_2026'
     );
+    if (!items.some((p) => p.id === EXCEL_COURSE_PROGRAM_ID)) {
+      items.push({
+        id: EXCEL_COURSE_PROGRAM_ID,
+        title: 'Excel Training Course (Beginner to Advanced · 8 Modules)',
+        description:
+          'Complete 2-week (14-day) hands-on Microsoft Excel Data Analyst course covering Excel Basics, Basic Formulas, Logical Functions, Lookup Functions, Data Cleaning, Conditional Functions, Pivot Tables & Data Analysis, and Executive Dashboard Development.',
+        durationWeeks: 2,
+        organizationName: 'DataCraft Analytics Academy',
+        authorizedSignatory: 'Priti Gaikwad, Lead Analytics Director',
+        isActive: true,
+      });
+    }
+    if (!items.some((p) => p.id === POWERBI_COURSE_PROGRAM_ID)) {
+      items.push({
+        id: POWERBI_COURSE_PROGRAM_ID,
+        title: 'Power BI Training Course (Beginner to Advanced · 8 Modules)',
+        description:
+          'Complete 2-week (14-day) hands-on Microsoft Power BI Data Analyst course covering Data Import, Power Query, Star Schema Data Modeling, DAX Measures & Time Intelligence, Dashboard Visualization, and Power BI Service / RLS.',
+        durationWeeks: 2,
+        organizationName: 'DataCraft Analytics Academy',
+        authorizedSignatory: 'Priti Gaikwad, Lead Analytics Director',
+        isActive: true,
+      });
+    }
+    return items;
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, 'internship_programs');
   }
@@ -277,14 +324,44 @@ export async function saveProgram(
 export async function fetchModules(isAdmin: boolean): Promise<SyllabusModule[]> {
   try {
     const q = isAdmin
-      ? query(collection(db, 'modules'), limit(100))
-      : query(collection(db, 'modules'), where('isPublished', '==', true), limit(100));
+      ? query(collection(db, 'modules'), limit(150))
+      : query(collection(db, 'modules'), where('isPublished', '==', true), limit(150));
     const snap = await getDocs(q);
     const items = preferV2Records(
       snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<SyllabusModule, 'id'>) })),
       (id) => id.startsWith('mod_m'),
       (id) => id.startsWith('mod_week_')
     );
+    if (!items.some((m) => m.id.startsWith('excel_mod_'))) {
+      for (const em of EXCEL_COURSE_MODULES) {
+        items.push({
+          id: em.id,
+          programId: em.programId,
+          weekNumber: em.weekNumber,
+          title: em.title,
+          description: em.description,
+          objectives: em.objectives,
+          practicalExercise: em.practicalExercise,
+          orderIndex: em.orderIndex,
+          isPublished: em.isPublished,
+        });
+      }
+    }
+    if (!items.some((m) => m.id.startsWith('pbi_mod_'))) {
+      for (const pm of POWERBI_COURSE_MODULES) {
+        items.push({
+          id: pm.id,
+          programId: pm.programId,
+          weekNumber: pm.weekNumber,
+          title: pm.title,
+          description: pm.description,
+          objectives: pm.objectives,
+          practicalExercise: pm.practicalExercise,
+          orderIndex: pm.orderIndex,
+          isPublished: pm.isPublished,
+        });
+      }
+    }
     return items.sort((a, b) => a.orderIndex - b.orderIndex || a.weekNumber - b.weekNumber);
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, 'modules');
@@ -308,10 +385,16 @@ export async function saveModule(
       isPublished: Boolean(mod.isPublished),
       updatedAt: serverTimestamp(),
     };
+    const ref = doc(db, 'modules', id);
     if (existingId) {
-      await updateDoc(doc(db, 'modules', id), clean);
+      const snap = await getDoc(ref);
+      if (snap.exists()) {
+        await updateDoc(ref, clean);
+      } else {
+        await setDoc(ref, { ...clean, createdAt: serverTimestamp() });
+      }
     } else {
-      await setDoc(doc(db, 'modules', id), { ...clean, createdAt: serverTimestamp() });
+      await setDoc(ref, { ...clean, createdAt: serverTimestamp() });
     }
     return id;
   } catch (err) {
@@ -330,14 +413,43 @@ export async function deleteModule(moduleId: string): Promise<void> {
 export async function fetchLessons(isAdmin: boolean): Promise<Lesson[]> {
   try {
     const q = isAdmin
-      ? query(collection(db, 'lessons'), limit(250))
-      : query(collection(db, 'lessons'), where('isPublished', '==', true), limit(250));
+      ? query(collection(db, 'lessons'), limit(500))
+      : query(collection(db, 'lessons'), where('isPublished', '==', true), limit(500));
     const snap = await getDocs(q);
     const items = preferV2Records(
       snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Lesson, 'id'>) })),
       (id) => id.startsWith('les_m'),
       (id) => id.startsWith('les_w')
     );
+    if (items.some((l) => l.id.startsWith('les_m'))) {
+      const existingIds = new Set(items.map((l) => l.id));
+      for (const expanded of CORE_SUBJECT_LESSONS) {
+        if (!existingIds.has(expanded.id)) {
+          items.push({
+            id: expanded.id,
+            moduleId: expanded.moduleId,
+            weekNumber: expanded.weekNumber,
+            title: expanded.title,
+            summary: expanded.summary,
+            content: expanded.content,
+            videoUrl: '',
+            durationMinutes: expanded.durationMinutes,
+            orderIndex: expanded.orderIndex,
+            isPublished: true,
+          });
+        }
+      }
+    }
+    if (!items.some((l) => l.id.startsWith('excel_les_'))) {
+      for (const el of EXCEL_COURSE_LESSONS) {
+        items.push({ ...el });
+      }
+    }
+    if (!items.some((l) => l.id.startsWith('pbi_les_'))) {
+      for (const pl of POWERBI_COURSE_LESSONS) {
+        items.push({ ...pl });
+      }
+    }
     return items.sort((a, b) => a.weekNumber - b.weekNumber || a.orderIndex - b.orderIndex);
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, 'lessons');
@@ -362,10 +474,16 @@ export async function saveLesson(
       isPublished: Boolean(les.isPublished),
       updatedAt: serverTimestamp(),
     };
+    const ref = doc(db, 'lessons', id);
     if (existingId) {
-      await updateDoc(doc(db, 'lessons', id), clean);
+      const snap = await getDoc(ref);
+      if (snap.exists()) {
+        await updateDoc(ref, clean);
+      } else {
+        await setDoc(ref, { ...clean, createdAt: serverTimestamp() });
+      }
     } else {
-      await setDoc(doc(db, 'lessons', id), { ...clean, createdAt: serverTimestamp() });
+      await setDoc(ref, { ...clean, createdAt: serverTimestamp() });
     }
     return id;
   } catch (err) {
@@ -384,14 +502,25 @@ export async function deleteLesson(lessonId: string): Promise<void> {
 export async function fetchLessonResources(isAdmin: boolean): Promise<LessonResource[]> {
   try {
     const q = isAdmin
-      ? query(collection(db, 'lesson_resources'), limit(250))
-      : query(collection(db, 'lesson_resources'), where('isPublished', '==', true), limit(250));
+      ? query(collection(db, 'lesson_resources'), limit(500))
+      : query(collection(db, 'lesson_resources'), where('isPublished', '==', true), limit(500));
     const snap = await getDocs(q);
-    return preferV2Records(
+    const items = preferV2Records(
       snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<LessonResource, 'id'>) })),
       (id) => id.startsWith('res_m'),
       (id) => id.startsWith('res_w')
     );
+    if (!items.some((r) => r.id.startsWith('excel_res_'))) {
+      for (const er of EXCEL_COURSE_RESOURCES) {
+        items.push({ ...er });
+      }
+    }
+    if (!items.some((r) => r.id.startsWith('pbi_res_'))) {
+      for (const pr of POWERBI_COURSE_RESOURCES) {
+        items.push({ ...pr });
+      }
+    }
+    return items;
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, 'lesson_resources');
   }
@@ -473,12 +602,18 @@ export async function toggleLessonCompletion(
 export async function fetchAssignments(studentUid: string, isAdmin: boolean): Promise<Assignment[]> {
   try {
     if (isAdmin) {
-      const snap = await getDocs(query(collection(db, 'assignments'), limit(150)));
+      const snap = await getDocs(query(collection(db, 'assignments'), limit(200)));
       const items = preferV2Records(
         snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Assignment, 'id'>) })),
         (id) => id.startsWith('asgn_v2_'),
         (id) => /^asgn_0\d_/.test(id)
       );
+      if (!items.some((a) => a.id.startsWith('excel_asgn_'))) {
+        items.push(...EXCEL_COURSE_ASSIGNMENTS);
+      }
+      if (!items.some((a) => a.id.startsWith('pbi_asgn_'))) {
+        items.push(...POWERBI_COURSE_ASSIGNMENTS);
+      }
       return items.sort((a, b) => a.weekNumber - b.weekNumber);
     }
 
@@ -488,7 +623,7 @@ export async function fetchAssignments(studentUid: string, isAdmin: boolean): Pr
           collection(db, 'assignments'),
           where('isPublished', '==', true),
           where('assignedToAll', '==', true),
-          limit(100)
+          limit(200)
         )
       ),
       getDocs(
@@ -496,7 +631,7 @@ export async function fetchAssignments(studentUid: string, isAdmin: boolean): Pr
           collection(db, 'assignments'),
           where('isPublished', '==', true),
           where('assignedStudentUids', 'array-contains', studentUid),
-          limit(100)
+          limit(200)
         )
       ),
     ]);
@@ -504,11 +639,18 @@ export async function fetchAssignments(studentUid: string, isAdmin: boolean): Pr
     const map = new Map<string, Assignment>();
     allSnap.docs.forEach((d) => map.set(d.id, { id: d.id, ...(d.data() as Omit<Assignment, 'id'>) }));
     targetedSnap.docs.forEach((d) => map.set(d.id, { id: d.id, ...(d.data() as Omit<Assignment, 'id'>) }));
-    return preferV2Records(
+    const items = preferV2Records(
       Array.from(map.values()),
       (id) => id.startsWith('asgn_v2_'),
       (id) => /^asgn_0\d_/.test(id)
-    ).sort((a, b) => a.weekNumber - b.weekNumber);
+    );
+    if (!items.some((a) => a.id.startsWith('excel_asgn_'))) {
+      items.push(...EXCEL_COURSE_ASSIGNMENTS);
+    }
+    if (!items.some((a) => a.id.startsWith('pbi_asgn_'))) {
+      items.push(...POWERBI_COURSE_ASSIGNMENTS);
+    }
+    return items.sort((a, b) => a.weekNumber - b.weekNumber);
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, 'assignments');
   }
@@ -534,10 +676,16 @@ export async function saveAssignment(
       isPublished: Boolean(asgn.isPublished),
       updatedAt: serverTimestamp(),
     };
+    const ref = doc(db, 'assignments', id);
     if (existingId) {
-      await updateDoc(doc(db, 'assignments', id), clean);
+      const snap = await getDoc(ref);
+      if (snap.exists()) {
+        await updateDoc(ref, clean);
+      } else {
+        await setDoc(ref, { ...clean, createdAt: serverTimestamp() });
+      }
     } else {
-      await setDoc(doc(db, 'assignments', id), { ...clean, createdAt: serverTimestamp() });
+      await setDoc(ref, { ...clean, createdAt: serverTimestamp() });
     }
     return id;
   } catch (err) {
@@ -556,14 +704,21 @@ export async function deleteAssignment(assignmentId: string): Promise<void> {
 export async function fetchAssignmentFiles(isAdmin: boolean): Promise<AssignmentFile[]> {
   try {
     const q = isAdmin
-      ? query(collection(db, 'assignment_files'), limit(200))
-      : query(collection(db, 'assignment_files'), where('isPublished', '==', true), limit(200));
+      ? query(collection(db, 'assignment_files'), limit(350))
+      : query(collection(db, 'assignment_files'), where('isPublished', '==', true), limit(350));
     const snap = await getDocs(q);
-    return preferV2Records(
+    const items = preferV2Records(
       snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<AssignmentFile, 'id'>) })),
       (id) => id.startsWith('asgn_v2_'),
       (id) => /^asgn_0\d_/.test(id)
     );
+    if (!items.some((af) => af.id.startsWith('excel_af_'))) {
+      items.push(...EXCEL_COURSE_ASSIGNMENT_FILES);
+    }
+    if (!items.some((af) => af.id.startsWith('pbi_af_'))) {
+      items.push(...POWERBI_COURSE_ASSIGNMENT_FILES);
+    }
+    return items;
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, 'assignment_files');
   }
@@ -718,14 +873,21 @@ export async function adminEvaluateSubmission(params: {
 export async function fetchProjects(isAdmin: boolean): Promise<Project[]> {
   try {
     const q = isAdmin
-      ? query(collection(db, 'projects'), limit(100))
-      : query(collection(db, 'projects'), where('isPublished', '==', true), limit(100));
+      ? query(collection(db, 'projects'), limit(200))
+      : query(collection(db, 'projects'), where('isPublished', '==', true), limit(200));
     const snap = await getDocs(q);
-    return preferV2Records(
+    const items = preferV2Records(
       snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Project, 'id'>) })),
       (id) => id.startsWith('proj_v2_'),
       (id) => /^proj_0[1-3]_/.test(id)
-    ).sort((a, b) => a.id.localeCompare(b.id));
+    );
+    if (!items.some((p) => p.id.startsWith('proj_excel_'))) {
+      items.push(...EXCEL_COURSE_PROJECTS);
+    }
+    if (!items.some((p) => p.id.startsWith('proj_pbi_'))) {
+      items.push(...POWERBI_COURSE_PROJECTS);
+    }
+    return items.sort((a, b) => a.id.localeCompare(b.id));
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, 'projects');
   }
@@ -749,10 +911,16 @@ export async function saveProject(
       isPublished: Boolean(proj.isPublished),
       updatedAt: serverTimestamp(),
     };
+    const ref = doc(db, 'projects', id);
     if (existingId) {
-      await updateDoc(doc(db, 'projects', id), clean);
+      const snap = await getDoc(ref);
+      if (snap.exists()) {
+        await updateDoc(ref, clean);
+      } else {
+        await setDoc(ref, { ...clean, createdAt: serverTimestamp() });
+      }
     } else {
-      await setDoc(doc(db, 'projects', id), { ...clean, createdAt: serverTimestamp() });
+      await setDoc(ref, { ...clean, createdAt: serverTimestamp() });
     }
     return id;
   } catch (err) {
@@ -833,14 +1001,21 @@ export async function submitProjectWork(params: {
 export async function fetchQuizzes(isAdmin: boolean): Promise<Quiz[]> {
   try {
     const q = isAdmin
-      ? query(collection(db, 'quizzes'), limit(100))
-      : query(collection(db, 'quizzes'), where('isPublished', '==', true), limit(100));
+      ? query(collection(db, 'quizzes'), limit(200))
+      : query(collection(db, 'quizzes'), where('isPublished', '==', true), limit(200));
     const snap = await getDocs(q);
-    return preferV2Records(
+    const items = preferV2Records(
       snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Quiz, 'id'>) })),
       (id) => id.startsWith('quiz_v2_'),
       (id) => /^quiz_0[1-3]_/.test(id)
-    ).sort((a, b) => a.weekNumber - b.weekNumber);
+    );
+    if (!items.some((qz) => qz.id.startsWith('excel_quiz_'))) {
+      items.push(...EXCEL_COURSE_QUIZZES);
+    }
+    if (!items.some((qz) => qz.id.startsWith('pbi_quiz_'))) {
+      items.push(...POWERBI_COURSE_QUIZZES);
+    }
+    return items.sort((a, b) => a.weekNumber - b.weekNumber);
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, 'quizzes');
   }
@@ -862,10 +1037,16 @@ export async function saveQuiz(
       isPublished: Boolean(quiz.isPublished),
       updatedAt: serverTimestamp(),
     };
+    const ref = doc(db, 'quizzes', id);
     if (existingId) {
-      await updateDoc(doc(db, 'quizzes', id), clean);
+      const snap = await getDoc(ref);
+      if (snap.exists()) {
+        await updateDoc(ref, clean);
+      } else {
+        await setDoc(ref, { ...clean, createdAt: serverTimestamp() });
+      }
     } else {
-      await setDoc(doc(db, 'quizzes', id), { ...clean, createdAt: serverTimestamp() });
+      await setDoc(ref, { ...clean, createdAt: serverTimestamp() });
     }
     return id;
   } catch (err) {
@@ -884,14 +1065,21 @@ export async function deleteQuiz(quizId: string): Promise<void> {
 export async function fetchQuizQuestions(isAdmin: boolean): Promise<QuizQuestion[]> {
   try {
     const q = isAdmin
-      ? query(collection(db, 'quiz_questions'), limit(300))
-      : query(collection(db, 'quiz_questions'), where('isPublished', '==', true), limit(300));
+      ? query(collection(db, 'quiz_questions'), limit(600))
+      : query(collection(db, 'quiz_questions'), where('isPublished', '==', true), limit(600));
     const snap = await getDocs(q);
-    return preferV2Records(
+    const items = preferV2Records(
       snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<QuizQuestion, 'id'>) })),
       (id) => id.startsWith('qq_v2_'),
       (id) => /^q_0[1-3]_/.test(id)
-    ).sort((a, b) => a.orderIndex - b.orderIndex);
+    );
+    if (!items.some((qq) => qq.id.startsWith('excel_qq_'))) {
+      items.push(...EXCEL_COURSE_QUESTIONS);
+    }
+    if (!items.some((qq) => qq.id.startsWith('pbi_qq_'))) {
+      items.push(...POWERBI_COURSE_QUESTIONS);
+    }
+    return items.sort((a, b) => a.orderIndex - b.orderIndex);
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, 'quiz_questions');
   }
@@ -914,10 +1102,16 @@ export async function saveQuizQuestion(
       orderIndex: Number(qq.orderIndex) || 1,
       isPublished: Boolean(qq.isPublished),
     };
+    const ref = doc(db, 'quiz_questions', id);
     if (existingId) {
-      await updateDoc(doc(db, 'quiz_questions', id), clean);
+      const snap = await getDoc(ref);
+      if (snap.exists()) {
+        await updateDoc(ref, clean);
+      } else {
+        await setDoc(ref, { ...clean, createdAt: serverTimestamp() });
+      }
     } else {
-      await setDoc(doc(db, 'quiz_questions', id), { ...clean, createdAt: serverTimestamp() });
+      await setDoc(ref, { ...clean, createdAt: serverTimestamp() });
     }
     return id;
   } catch (err) {

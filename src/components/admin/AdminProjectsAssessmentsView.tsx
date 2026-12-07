@@ -7,7 +7,7 @@ import {
   Plus,
   Trash2,
 } from 'lucide-react';
-import { Project, Quiz, QuizQuestion } from '../../types/portal';
+import { Project, Quiz, QuizQuestion, SyllabusModule } from '../../types/portal';
 import { uploadPortalFile } from '../../lib/fileUpload';
 import { EmptyState } from '../ui/PortalPrimitives';
 
@@ -23,6 +23,7 @@ export function AdminProjectsView({
   ) => Promise<void>;
   onDeleteProject: (id: string) => Promise<void>;
 }) {
+  const [trackFilter, setTrackFilter] = useState<'all' | 'excel' | 'powerbi' | 'core'>('all');
   const [editingId, setEditingId] = useState<string | undefined>(undefined);
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
@@ -33,6 +34,15 @@ export function AdminProjectsView({
   const [datasetFile, setDatasetFile] = useState<File | null>(null);
   const [isPublished, setIsPublished] = useState(true);
   const [saving, setSaving] = useState(false);
+
+  const visibleProjects = projects.filter((p) => {
+    const isExcel = p.id.startsWith('proj_excel_');
+    const isPbi = p.id.startsWith('proj_pbi_');
+    if (trackFilter === 'excel') return isExcel;
+    if (trackFilter === 'powerbi') return isPbi;
+    if (trackFilter === 'core') return !isExcel && !isPbi;
+    return true;
+  });
 
   const loadEdit = (p: Project) => {
     setEditingId(p.id);
@@ -98,16 +108,48 @@ export function AdminProjectsView({
   };
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+    <div className="space-y-4">
+      <div className="inline-flex flex-wrap p-1 bg-slate-100 border border-slate-200 rounded-lg">
+        {(
+          [
+            { id: 'all', label: `All Projects (${projects.length})` },
+            {
+              id: 'excel',
+              label: `Excel Course (${projects.filter((p) => p.id.startsWith('proj_excel_')).length})`,
+            },
+            {
+              id: 'powerbi',
+              label: `Power BI Course (${projects.filter((p) => p.id.startsWith('proj_pbi_')).length})`,
+            },
+            {
+              id: 'core',
+              label: `Core Track (${projects.filter((p) => !p.id.startsWith('proj_excel_') && !p.id.startsWith('proj_pbi_')).length})`,
+            },
+          ] as const
+        ).map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            onClick={() => setTrackFilter(tab.id)}
+            className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors ${
+              trackFilter === tab.id ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
+            }`}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
       <div className="lg:col-span-7 space-y-3">
-        {projects.length === 0 ? (
+        {visibleProjects.length === 0 ? (
           <EmptyState
             icon={FolderKanban}
             title="No Industry Projects"
             description="Create industry capstone projects on the right."
           />
         ) : (
-          projects.map((p) => (
+          visibleProjects.map((p) => (
             <div key={p.id} className="bg-white border border-slate-200 rounded-xl p-5">
               <div className="flex items-start justify-between gap-3">
                 <div>
@@ -255,11 +297,13 @@ export function AdminProjectsView({
           {saving ? 'Saving...' : editingId ? 'Update Project' : 'Create Project'}
         </button>
       </form>
+      </div>
     </div>
   );
 }
 
 export function AdminAssessmentsView({
+  modules = [],
   quizzes,
   questions,
   onSaveQuiz,
@@ -267,6 +311,7 @@ export function AdminAssessmentsView({
   onSaveQuestion,
   onDeleteQuestion,
 }: {
+  modules?: SyllabusModule[];
   quizzes: Quiz[];
   questions: QuizQuestion[];
   onSaveQuiz: (
@@ -280,13 +325,15 @@ export function AdminAssessmentsView({
   ) => Promise<void>;
   onDeleteQuestion: (id: string) => Promise<void>;
 }) {
+  const [trackFilter, setTrackFilter] = useState<'all' | 'excel' | 'powerbi' | 'core'>('all');
   const [selectedQuizId, setSelectedQuizId] = useState<string>(quizzes[0]?.id || '');
 
   // Quiz form state
   const [quizTitle, setQuizTitle] = useState('');
   const [quizDesc, setQuizDesc] = useState('');
-  const [weekNumber, setWeekNumber] = useState('12');
-  const [durationMinutes, setDurationMinutes] = useState('20');
+  const [weekNumber, setWeekNumber] = useState('1');
+  const [quizModuleId, setQuizModuleId] = useState('');
+  const [durationMinutes, setDurationMinutes] = useState('15');
   const [passingPct, setPassingPct] = useState('70');
   const [savingQuiz, setSavingQuiz] = useState(false);
 
@@ -299,7 +346,19 @@ export function AdminAssessmentsView({
   const [points, setPoints] = useState('10');
   const [savingQuestion, setSavingQuestion] = useState(false);
 
-  const activeQuiz = quizzes.find((q) => q.id === selectedQuizId) || quizzes[0];
+  const isExcelQuiz = (qz: Quiz) =>
+    qz.id.startsWith('excel_quiz_') || qz.moduleId.startsWith('excel_mod_');
+  const isPbiQuiz = (qz: Quiz) =>
+    qz.id.startsWith('pbi_quiz_') || qz.moduleId.startsWith('pbi_mod_');
+
+  const visibleQuizzes = quizzes.filter((qz) => {
+    if (trackFilter === 'excel') return isExcelQuiz(qz);
+    if (trackFilter === 'powerbi') return isPbiQuiz(qz);
+    if (trackFilter === 'core') return !isExcelQuiz(qz) && !isPbiQuiz(qz);
+    return true;
+  });
+
+  const activeQuiz = visibleQuizzes.find((q) => q.id === selectedQuizId) || visibleQuizzes[0];
   const quizQuestions = activeQuiz
     ? questions.filter((qq) => qq.quizId === activeQuiz.id)
     : [];
@@ -312,13 +371,14 @@ export function AdminAssessmentsView({
         title: quizTitle,
         description: quizDesc,
         weekNumber: Number(weekNumber) || 1,
-        moduleId: '',
+        moduleId: quizModuleId.trim(),
         durationMinutes: Number(durationMinutes) || 15,
         passingPercentage: Number(passingPct) || 70,
         isPublished: true,
       });
       setQuizTitle('');
       setQuizDesc('');
+      setQuizModuleId('');
     } finally {
       setSavingQuiz(false);
     }
@@ -357,14 +417,46 @@ export function AdminAssessmentsView({
   };
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+    <div className="space-y-4">
+      <div className="inline-flex flex-wrap p-1 bg-slate-100 border border-slate-200 rounded-lg">
+        {(
+          [
+            { id: 'all', label: `All Quizzes (${quizzes.length})` },
+            {
+              id: 'excel',
+              label: `Excel Course (${quizzes.filter(isExcelQuiz).length})`,
+            },
+            {
+              id: 'powerbi',
+              label: `Power BI Course (${quizzes.filter(isPbiQuiz).length})`,
+            },
+            {
+              id: 'core',
+              label: `Core Track (${quizzes.filter((q) => !isExcelQuiz(q) && !isPbiQuiz(q)).length})`,
+            },
+          ] as const
+        ).map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            onClick={() => setTrackFilter(tab.id)}
+            className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors ${
+              trackFilter === tab.id ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
+            }`}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
       <div className="lg:col-span-5 space-y-6">
         <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
           <h3 className="text-sm font-bold text-slate-900">Assessments & Quizzes</h3>
-          {quizzes.length === 0 ? (
+          {visibleQuizzes.length === 0 ? (
             <p className="text-xs text-slate-500">No quizzes created yet.</p>
           ) : (
-            quizzes.map((qz) => (
+            visibleQuizzes.map((qz) => (
               <div
                 key={qz.id}
                 className={`p-3.5 rounded-lg border flex items-center justify-between gap-3 ${
@@ -379,7 +471,8 @@ export function AdminAssessmentsView({
                   className="text-left flex-1 min-w-0"
                 >
                   <div className="text-xs font-mono text-slate-500">
-                    Module {qz.weekNumber} · {qz.durationMinutes} mins · Pass {qz.passingPercentage}%
+                    {isExcelQuiz(qz) ? 'Excel' : isPbiQuiz(qz) ? 'Power BI' : 'Core'} Module{' '}
+                    {qz.weekNumber} · {qz.durationMinutes} mins · Pass {qz.passingPercentage}%
                   </div>
                   <div className="text-sm font-semibold text-slate-900 truncate">{qz.title}</div>
                 </button>
@@ -419,6 +512,35 @@ export function AdminAssessmentsView({
             placeholder="Assessment scope..."
             className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
           />
+          {modules.length > 0 && (
+            <div>
+              <label className="block text-[11px] text-slate-500 mb-1">
+                Link to Module (Optional)
+              </label>
+              <select
+                value={quizModuleId}
+                onChange={(e) => {
+                  const nextModId = e.target.value;
+                  setQuizModuleId(nextModId);
+                  const found = modules.find((m) => m.id === nextModId);
+                  if (found) setWeekNumber(String(found.weekNumber));
+                }}
+                className="w-full px-2.5 py-2 text-xs border border-slate-300 rounded-lg"
+              >
+                <option value="">General / Unlinked</option>
+                {modules.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.id.startsWith('excel_mod_')
+                      ? '[Excel] '
+                      : m.id.startsWith('pbi_mod_')
+                        ? '[Power BI] '
+                        : '[Core] '}
+                    {m.title}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
           <div className="grid grid-cols-3 gap-2">
             <div>
               <label className="block text-[11px] text-slate-500 mb-1">Module #</label>
@@ -602,6 +724,7 @@ export function AdminAssessmentsView({
             </form>
           </>
         )}
+      </div>
       </div>
     </div>
   );

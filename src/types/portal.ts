@@ -1,0 +1,266 @@
+export type UserRole = 'student' | 'admin';
+
+export type InternshipStatus = 'Active' | 'Completed' | 'Suspended' | 'Pending';
+
+export type AssignmentStatus =
+  | 'Not Started'
+  | 'In Progress'
+  | 'Submitted'
+  | 'Under Review'
+  | 'Evaluated'
+  | 'Resubmission Required'
+  | 'Overdue';
+
+export type ProjectSubmissionStatus =
+  | 'In Progress'
+  | 'Submitted'
+  | 'Under Review'
+  | 'Evaluated'
+  | 'Resubmission Required';
+
+export interface UserProfile {
+  id?: string;
+  uid: string;
+  fullName: string;
+  email: string;
+  phoneNumber: string;
+  collegeName: string;
+  degree: string;
+  graduationYear: number;
+  role: UserRole;
+  internshipStatus: InternshipStatus;
+  programId: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface InternshipProgram {
+  id: string;
+  title: string;
+  description: string;
+  durationWeeks: number;
+  organizationName: string;
+  authorizedSignatory: string;
+  isActive: boolean;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface Enrollment {
+  id: string;
+  studentUid: string;
+  programId: string;
+  status: 'Active' | 'Completed' | 'Suspended';
+  enrolledAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface SyllabusModule {
+  id: string;
+  programId: string;
+  weekNumber: number;
+  title: string;
+  description: string;
+  objectives: string[];
+  practicalExercise: string;
+  orderIndex: number;
+  isPublished: boolean;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface Lesson {
+  id: string;
+  moduleId: string;
+  weekNumber: number;
+  title: string;
+  summary: string;
+  content: string;
+  videoUrl: string;
+  durationMinutes: number;
+  orderIndex: number;
+  isPublished: boolean;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface LessonResource {
+  id: string;
+  lessonId: string;
+  moduleId: string;
+  title: string;
+  resourceType: 'PDF' | 'Video' | 'Dataset' | 'Guide';
+  fileUrl: string;
+  fileName: string;
+  isPublished: boolean;
+  createdAt?: unknown;
+}
+
+export interface LessonProgress {
+  id: string;
+  studentUid: string;
+  lessonId: string;
+  moduleId: string;
+  completed: boolean;
+  completedAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface Assignment {
+  id: string;
+  title: string;
+  instructions: string;
+  moduleId: string;
+  weekNumber: number;
+  dueDate: string;
+  maxMarks: number;
+  tasks: string[];
+  submissionsEnabled: boolean;
+  assignedToAll: boolean;
+  assignedStudentUids: string[];
+  isPublished: boolean;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface AssignmentFile {
+  id: string;
+  assignmentId: string;
+  title: string;
+  fileName: string;
+  fileType: string;
+  fileUrl: string;
+  fileSize: number;
+  isPublished: boolean;
+  createdAt?: unknown;
+}
+
+export interface AssignmentSubmission {
+  id: string;
+  assignmentId: string;
+  studentUid: string;
+  studentName: string;
+  status: AssignmentStatus;
+  fileName: string;
+  fileUrl: string;
+  fileType: string;
+  fileSize: number;
+  notes: string;
+  submittedAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface Evaluation {
+  id: string;
+  targetType: 'assignment' | 'project';
+  targetId: string;
+  submissionId: string;
+  studentUid: string;
+  marks: number;
+  maxMarks: number;
+  feedback: string;
+  decision: 'Evaluated' | 'Resubmission Required';
+  evaluatorUid: string;
+  evaluatedAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface Project {
+  id: string;
+  title: string;
+  description: string;
+  tools: string[];
+  deliverables: string[];
+  datasetUrl: string;
+  datasetName: string;
+  dueDate: string;
+  maxMarks: number;
+  isPublished: boolean;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface ProjectSubmission {
+  id: string;
+  projectId: string;
+  studentUid: string;
+  studentName: string;
+  status: ProjectSubmissionStatus;
+  fileName: string;
+  fileUrl: string;
+  fileType: string;
+  repoOrDashboardUrl: string;
+  notes: string;
+  submittedAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface Quiz {
+  id: string;
+  title: string;
+  description: string;
+  weekNumber: number;
+  moduleId: string;
+  durationMinutes: number;
+  passingPercentage: number;
+  isPublished: boolean;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface QuizQuestion {
+  id: string;
+  quizId: string;
+  questionType: 'mcq' | 'true_false';
+  prompt: string;
+  options: string[];
+  correctIndex: number;
+  explanation: string;
+  points: number;
+  orderIndex: number;
+  isPublished: boolean;
+  createdAt?: unknown;
+}
+
+export interface QuizAttempt {
+  id: string;
+  quizId: string;
+  quizTitle: string;
+  studentUid: string;
+  studentName: string;
+  answers: number[];
+  score: number;
+  totalPoints: number;
+  percentage: number;
+  passed: boolean;
+  timeSpentSeconds: number;
+  completedAt?: unknown;
+}
+
+export interface Announcement {
+  id: string;
+  title: string;
+  body: string;
+  category: 'General' | 'Assignment' | 'Deadline' | 'Live Session' | 'Instructions';
+  isPinned: boolean;
+  isPublished: boolean;
+  authorUid: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface Certificate {
+  id: string;
+  certificateId: string;
+  studentUid: string;
+  studentName: string;
+  internshipTitle: string;
+  duration: string;
+  completionDate: string;
+  organizationName: string;
+  authorizedSignatory: string;
+  verificationUrl: string;
+  status: 'Issued' | 'Revoked';
+  issuedByUid: string;
+  issuedAt?: unknown;
+}

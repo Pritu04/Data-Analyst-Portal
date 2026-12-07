@@ -1,0 +1,413 @@
+{
+  "entities": {
+    "Profile": {
+      "title": "Profile",
+      "description": "User profile containing student academic details or admin role assignment.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fullName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "phoneNumber": { "type": "string", "minLength": 5, "maxLength": 30 },
+        "collegeName": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "degree": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "graduationYear": { "type": "number" },
+        "role": { "type": "string", "enum": ["student", "admin"] },
+        "internshipStatus": { "type": "string", "enum": ["Active", "Completed", "Suspended", "Pending"] },
+        "programId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "fullName", "email", "phoneNumber", "collegeName", "degree", "graduationYear", "role", "internshipStatus", "programId", "createdAt", "updatedAt"]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Trusted administrative privilege registry.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "fullName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "fullName", "createdAt"]
+    },
+    "InternshipProgram": {
+      "title": "InternshipProgram",
+      "description": "Internship cohort program configuration.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "description": { "type": "string", "maxLength": 2000 },
+        "durationWeeks": { "type": "number" },
+        "organizationName": { "type": "string", "maxLength": 160 },
+        "authorizedSignatory": { "type": "string", "maxLength": 160 },
+        "isActive": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "description", "durationWeeks", "organizationName", "authorizedSignatory", "isActive", "createdAt", "updatedAt"]
+    },
+    "Enrollment": {
+      "title": "Enrollment",
+      "description": "Student enrollment record linking student to an internship program.",
+      "type": "object",
+      "properties": {
+        "studentUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "programId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "status": { "type": "string", "enum": ["Active", "Completed", "Suspended"] },
+        "enrolledAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["studentUid", "programId", "status", "enrolledAt", "updatedAt"]
+    },
+    "Module": {
+      "title": "Module",
+      "description": "Weekly syllabus module in the 12-week Data Analyst curriculum.",
+      "type": "object",
+      "properties": {
+        "programId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "weekNumber": { "type": "number" },
+        "title": { "type": "string", "minLength": 2, "maxLength": 180 },
+        "description": { "type": "string", "maxLength": 2500 },
+        "objectives": { "type": "array" },
+        "practicalExercise": { "type": "string", "maxLength": 2500 },
+        "orderIndex": { "type": "number" },
+        "isPublished": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["programId", "weekNumber", "title", "description", "objectives", "practicalExercise", "orderIndex", "isPublished", "createdAt", "updatedAt"]
+    },
+    "Lesson": {
+      "title": "Lesson",
+      "description": "Individual lesson within a syllabus module.",
+      "type": "object",
+      "properties": {
+        "moduleId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "weekNumber": { "type": "number" },
+        "title": { "type": "string", "minLength": 2, "maxLength": 180 },
+        "summary": { "type": "string", "maxLength": 1000 },
+        "content": { "type": "string", "maxLength": 15000 },
+        "videoUrl": { "type": "string", "maxLength": 500 },
+        "durationMinutes": { "type": "number" },
+        "orderIndex": { "type": "number" },
+        "isPublished": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["moduleId", "weekNumber", "title", "summary", "content", "videoUrl", "durationMinutes", "orderIndex", "isPublished", "createdAt", "updatedAt"]
+    },
+    "LessonResource": {
+      "title": "LessonResource",
+      "description": "PDF, slide deck, or dataset resource attached to a lesson or module.",
+      "type": "object",
+      "properties": {
+        "lessonId": { "type": "string", "maxLength": 128 },
+        "moduleId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "title": { "type": "string", "minLength": 2, "maxLength": 180 },
+        "resourceType": { "type": "string", "enum": ["PDF", "Video", "Dataset", "Guide"] },
+        "fileUrl": { "type": "string", "maxLength": 600 },
+        "fileName": { "type": "string", "maxLength": 200 },
+        "isPublished": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["lessonId", "moduleId", "title", "resourceType", "fileUrl", "fileName", "isPublished", "createdAt"]
+    },
+    "LessonProgress": {
+      "title": "LessonProgress",
+      "description": "Explicit student completion record for a lesson.",
+      "type": "object",
+      "properties": {
+        "studentUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "lessonId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "moduleId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "completed": { "type": "boolean" },
+        "completedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["studentUid", "lessonId", "moduleId", "completed", "completedAt", "updatedAt"]
+    },
+    "Assignment": {
+      "title": "Assignment",
+      "description": "Practical data analytics assignment.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 2, "maxLength": 180 },
+        "instructions": { "type": "string", "maxLength": 6000 },
+        "moduleId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "weekNumber": { "type": "number" },
+        "dueDate": { "type": "string", "maxLength": 40 },
+        "maxMarks": { "type": "number" },
+        "tasks": { "type": "array" },
+        "submissionsEnabled": { "type": "boolean" },
+        "assignedToAll": { "type": "boolean" },
+        "assignedStudentUids": { "type": "array" },
+        "isPublished": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "instructions", "moduleId", "weekNumber", "dueDate", "maxMarks", "tasks", "submissionsEnabled", "assignedToAll", "assignedStudentUids", "isPublished", "createdAt", "updatedAt"]
+    },
+    "AssignmentFile": {
+      "title": "AssignmentFile",
+      "description": "Downloadable dataset or reference file attached to an assignment.",
+      "type": "object",
+      "properties": {
+        "assignmentId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 180 },
+        "fileName": { "type": "string", "maxLength": 200 },
+        "fileType": { "type": "string", "maxLength": 60 },
+        "fileUrl": { "type": "string", "maxLength": 600 },
+        "fileSize": { "type": "number" },
+        "isPublished": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["assignmentId", "title", "fileName", "fileType", "fileUrl", "fileSize", "isPublished", "createdAt"]
+    },
+    "AssignmentSubmission": {
+      "title": "AssignmentSubmission",
+      "description": "Student file submission for an assignment.",
+      "type": "object",
+      "properties": {
+        "assignmentId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "studentUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "studentName": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["Not Started", "In Progress", "Submitted", "Under Review", "Evaluated", "Resubmission Required", "Overdue"] },
+        "fileName": { "type": "string", "maxLength": 200 },
+        "fileUrl": { "type": "string", "maxLength": 600 },
+        "fileType": { "type": "string", "maxLength": 80 },
+        "fileSize": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 2000 },
+        "submittedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["assignmentId", "studentUid", "studentName", "status", "fileName", "fileUrl", "fileType", "fileSize", "notes", "submittedAt", "updatedAt"]
+    },
+    "Evaluation": {
+      "title": "Evaluation",
+      "description": "Admin evaluation marks and feedback for assignment or project submission.",
+      "type": "object",
+      "properties": {
+        "targetType": { "type": "string", "enum": ["assignment", "project"] },
+        "targetId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "submissionId": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "studentUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "marks": { "type": "number" },
+        "maxMarks": { "type": "number" },
+        "feedback": { "type": "string", "maxLength": 3000 },
+        "decision": { "type": "string", "enum": ["Evaluated", "Resubmission Required"] },
+        "evaluatorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "evaluatedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["targetType", "targetId", "submissionId", "studentUid", "marks", "maxMarks", "feedback", "decision", "evaluatorUid", "evaluatedAt", "updatedAt"]
+    },
+    "Project": {
+      "title": "Project",
+      "description": "Industry capstone project specification.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 2, "maxLength": 180 },
+        "description": { "type": "string", "maxLength": 3000 },
+        "tools": { "type": "array" },
+        "deliverables": { "type": "array" },
+        "datasetUrl": { "type": "string", "maxLength": 600 },
+        "datasetName": { "type": "string", "maxLength": 200 },
+        "dueDate": { "type": "string", "maxLength": 40 },
+        "maxMarks": { "type": "number" },
+        "isPublished": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "description", "tools", "deliverables", "datasetUrl", "datasetName", "dueDate", "maxMarks", "isPublished", "createdAt", "updatedAt"]
+    },
+    "ProjectSubmission": {
+      "title": "ProjectSubmission",
+      "description": "Student deliverables submission for an industry project.",
+      "type": "object",
+      "properties": {
+        "projectId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "studentUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "studentName": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["In Progress", "Submitted", "Under Review", "Evaluated", "Resubmission Required"] },
+        "fileName": { "type": "string", "maxLength": 200 },
+        "fileUrl": { "type": "string", "maxLength": 600 },
+        "fileType": { "type": "string", "maxLength": 80 },
+        "repoOrDashboardUrl": { "type": "string", "maxLength": 500 },
+        "notes": { "type": "string", "maxLength": 2000 },
+        "submittedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["projectId", "studentUid", "studentName", "status", "fileName", "fileUrl", "fileType", "repoOrDashboardUrl", "notes", "submittedAt", "updatedAt"]
+    },
+    "Quiz": {
+      "title": "Quiz",
+      "description": "Timed quiz or final technical assessment.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 2, "maxLength": 180 },
+        "description": { "type": "string", "maxLength": 1500 },
+        "weekNumber": { "type": "number" },
+        "moduleId": { "type": "string", "maxLength": 128 },
+        "durationMinutes": { "type": "number" },
+        "passingPercentage": { "type": "number" },
+        "isPublished": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "description", "weekNumber", "moduleId", "durationMinutes", "passingPercentage", "isPublished", "createdAt", "updatedAt"]
+    },
+    "QuizQuestion": {
+      "title": "QuizQuestion",
+      "description": "Question bank item belonging to a quiz.",
+      "type": "object",
+      "properties": {
+        "quizId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "questionType": { "type": "string", "enum": ["mcq", "true_false"] },
+        "prompt": { "type": "string", "minLength": 3, "maxLength": 1500 },
+        "options": { "type": "array" },
+        "correctIndex": { "type": "number" },
+        "explanation": { "type": "string", "maxLength": 1500 },
+        "points": { "type": "number" },
+        "orderIndex": { "type": "number" },
+        "isPublished": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["quizId", "questionType", "prompt", "options", "correctIndex", "explanation", "points", "orderIndex", "isPublished", "createdAt"]
+    },
+    "QuizAttempt": {
+      "title": "QuizAttempt",
+      "description": "Student quiz attempt record with automatic score.",
+      "type": "object",
+      "properties": {
+        "quizId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "quizTitle": { "type": "string", "maxLength": 180 },
+        "studentUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "studentName": { "type": "string", "maxLength": 120 },
+        "answers": { "type": "array" },
+        "score": { "type": "number" },
+        "totalPoints": { "type": "number" },
+        "percentage": { "type": "number" },
+        "passed": { "type": "boolean" },
+        "timeSpentSeconds": { "type": "number" },
+        "completedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["quizId", "quizTitle", "studentUid", "studentName", "answers", "score", "totalPoints", "percentage", "passed", "timeSpentSeconds", "completedAt"]
+    },
+    "Announcement": {
+      "title": "Announcement",
+      "description": "Program announcement or notification published by admin.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 2, "maxLength": 180 },
+        "body": { "type": "string", "minLength": 2, "maxLength": 3000 },
+        "category": { "type": "string", "enum": ["General", "Assignment", "Deadline", "Live Session", "Instructions"] },
+        "isPinned": { "type": "boolean" },
+        "isPublished": { "type": "boolean" },
+        "authorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "body", "category", "isPinned", "isPublished", "authorUid", "createdAt", "updatedAt"]
+    },
+    "Certificate": {
+      "title": "Certificate",
+      "description": "Verified internship completion certificate.",
+      "type": "object",
+      "properties": {
+        "certificateId": { "type": "string", "minLength": 4, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "studentName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "internshipTitle": { "type": "string", "maxLength": 180 },
+        "duration": { "type": "string", "maxLength": 80 },
+        "completionDate": { "type": "string", "maxLength": 40 },
+        "organizationName": { "type": "string", "maxLength": 160 },
+        "authorizedSignatory": { "type": "string", "maxLength": 160 },
+        "verificationUrl": { "type": "string", "maxLength": 500 },
+        "status": { "type": "string", "enum": ["Issued", "Revoked"] },
+        "issuedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "issuedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["certificateId", "studentUid", "studentName", "internshipTitle", "duration", "completionDate", "organizationName", "authorizedSignatory", "verificationUrl", "status", "issuedByUid", "issuedAt"]
+    }
+  },
+  "firestore": {
+    "/profiles/{userId}": {
+      "schema": { "$ref": "Profile" },
+      "description": "Student and Admin user profiles."
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "AdminRecord" },
+      "description": "Trusted admin role registry."
+    },
+    "/internship_programs/{programId}": {
+      "schema": { "$ref": "InternshipProgram" },
+      "description": "Internship program configuration."
+    },
+    "/enrollments/{enrollmentId}": {
+      "schema": { "$ref": "Enrollment" },
+      "description": "Student enrollments."
+    },
+    "/modules/{moduleId}": {
+      "schema": { "$ref": "Module" },
+      "description": "12-week curriculum modules."
+    },
+    "/lessons/{lessonId}": {
+      "schema": { "$ref": "Lesson" },
+      "description": "Curriculum lessons."
+    },
+    "/lesson_resources/{resourceId}": {
+      "schema": { "$ref": "LessonResource" },
+      "description": "Lesson downloadable PDFs, datasets, and video links."
+    },
+    "/lesson_progress/{progressId}": {
+      "schema": { "$ref": "LessonProgress" },
+      "description": "Explicit student lesson completion records."
+    },
+    "/assignments/{assignmentId}": {
+      "schema": { "$ref": "Assignment" },
+      "description": "Practical assignments."
+    },
+    "/assignment_files/{fileId}": {
+      "schema": { "$ref": "AssignmentFile" },
+      "description": "Assignment datasets and reference files."
+    },
+    "/assignment_submissions/{submissionId}": {
+      "schema": { "$ref": "AssignmentSubmission" },
+      "description": "Student assignment submissions."
+    },
+    "/evaluations/{evaluationId}": {
+      "schema": { "$ref": "Evaluation" },
+      "description": "Admin evaluations and marks."
+    },
+    "/projects/{projectId}": {
+      "schema": { "$ref": "Project" },
+      "description": "Industry capstone projects."
+    },
+    "/project_submissions/{submissionId}": {
+      "schema": { "$ref": "ProjectSubmission" },
+      "description": "Student project deliverable submissions."
+    },
+    "/quizzes/{quizId}": {
+      "schema": { "$ref": "Quiz" },
+      "description": "Assessments and quizzes."
+    },
+    "/quiz_questions/{questionId}": {
+      "schema": { "$ref": "QuizQuestion" },
+      "description": "Question bank items."
+    },
+    "/quiz_attempts/{attemptId}": {
+      "schema": { "$ref": "QuizAttempt" },
+      "description": "Student quiz attempts and scores."
+    },
+    "/announcements/{announcementId}": {
+      "schema": { "$ref": "Announcement" },
+      "description": "Portal announcements."
+    },
+    "/certificates/{certificateId}": {
+      "schema": { "$ref": "Certificate" },
+      "description": "Issued completion certificates verifiable by ID."
+    }
+  }
+}

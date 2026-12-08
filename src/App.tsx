@@ -89,6 +89,37 @@ function PortalWorkspace() {
 
   const [showVerifyPage, setShowVerifyPage] = useState(Boolean(initialVerifyId));
   const [activeTab, setActiveTab] = useState('dashboard');
+  const [tabHistory, setTabHistory] = useState<string[]>([]);
+
+  const navigateToTab = useCallback(
+    (nextTab: string) => {
+      if (nextTab === activeTab) {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        return;
+      }
+      setTabHistory((prev) => [...prev, activeTab]);
+      setActiveTab(nextTab);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    },
+    [activeTab]
+  );
+
+  const goBack = useCallback(() => {
+    if (tabHistory.length === 0) {
+      setActiveTab('dashboard');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+    const previous = tabHistory[tabHistory.length - 1];
+    setTabHistory((prev) => prev.slice(0, -1));
+    setActiveTab(previous);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, [tabHistory]);
+
+  useEffect(() => {
+    setActiveTab('dashboard');
+    setTabHistory([]);
+  }, [firebaseUser?.uid]);
 
   // Portal Data State
   const [loadingData, setLoadingData] = useState(false);
@@ -370,10 +401,19 @@ function PortalWorkspace() {
   const evaluatedAsgnsCount = assignmentSubmissions.filter((s) => s.status === 'Evaluated').length;
   const evaluatedProjsCount = projectSubmissions.filter((s) => s.status === 'Evaluated').length;
 
+  const previousTab =
+    tabHistory.length > 0
+      ? tabHistory[tabHistory.length - 1]
+      : activeTab !== 'dashboard'
+        ? 'dashboard'
+        : undefined;
+
   return (
     <PortalLayout
       activeTab={activeTab}
-      onSelectTab={(tab) => setActiveTab(tab)}
+      previousTab={previousTab}
+      onSelectTab={navigateToTab}
+      onGoBack={previousTab ? goBack : undefined}
       navItems={navItems}
     >
       {dataError && (
@@ -415,7 +455,7 @@ function PortalWorkspace() {
               projectSubmissions={projectSubmissions}
               evaluations={evaluations}
               quizAttempts={quizAttempts}
-              onNavigate={(tab) => setActiveTab(tab)}
+              onNavigate={navigateToTab}
             />
           )}
           {activeTab === 'students' && (
@@ -625,9 +665,7 @@ function PortalWorkspace() {
               quizAttempts={quizAttempts}
               announcements={announcements}
               leaderboard={leaderboard}
-              onNavigate={(tab) => {
-                setActiveTab(tab);
-              }}
+              onNavigate={navigateToTab}
             />
           )}
           {activeTab === 'excel-course' && (
@@ -669,7 +707,8 @@ function PortalWorkspace() {
                 });
                 await loadPortalData();
               }}
-              onOpenProjects={() => setActiveTab('projects')}
+              onOpenProjects={() => navigateToTab('projects')}
+              onBackToDashboard={() => navigateToTab('dashboard')}
             />
           )}
           {activeTab === 'powerbi-course' && (
@@ -711,7 +750,8 @@ function PortalWorkspace() {
                 });
                 await loadPortalData();
               }}
-              onOpenProjects={() => setActiveTab('projects')}
+              onOpenProjects={() => navigateToTab('projects')}
+              onBackToDashboard={() => navigateToTab('dashboard')}
             />
           )}
           {activeTab === 'python-course' && (
@@ -753,7 +793,8 @@ function PortalWorkspace() {
                 });
                 await loadPortalData();
               }}
-              onOpenProjects={() => setActiveTab('projects')}
+              onOpenProjects={() => navigateToTab('projects')}
+              onBackToDashboard={() => navigateToTab('dashboard')}
             />
           )}
           {activeTab === 'sql-course' && (
@@ -795,7 +836,8 @@ function PortalWorkspace() {
                 });
                 await loadPortalData();
               }}
-              onOpenProjects={() => setActiveTab('projects')}
+              onOpenProjects={() => navigateToTab('projects')}
+              onBackToDashboard={() => navigateToTab('dashboard')}
             />
           )}
           {activeTab === 'statistics-course' && (
@@ -837,7 +879,8 @@ function PortalWorkspace() {
                 });
                 await loadPortalData();
               }}
-              onOpenProjects={() => setActiveTab('projects')}
+              onOpenProjects={() => navigateToTab('projects')}
+              onBackToDashboard={() => navigateToTab('dashboard')}
             />
           )}
           {activeTab === 'tableau-course' && (
@@ -879,7 +922,8 @@ function PortalWorkspace() {
                 });
                 await loadPortalData();
               }}
-              onOpenProjects={() => setActiveTab('projects')}
+              onOpenProjects={() => navigateToTab('projects')}
+              onBackToDashboard={() => navigateToTab('dashboard')}
             />
           )}
           {activeTab === 'assignments' && (

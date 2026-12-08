@@ -60,6 +60,7 @@ import {
 import { downloadPortalFile, uploadPortalFile } from '../../lib/fileUpload';
 import { LessonMarkdownRenderer } from '../ui/LessonMarkdownRenderer';
 import { EmptyState, StatusTag } from '../ui/PortalPrimitives';
+import { ModuleStepBar } from './ModuleStepBar';
 
 interface StudentStatisticsCourseViewProps {
   modules: SyllabusModule[];
@@ -95,6 +96,7 @@ interface StudentStatisticsCourseViewProps {
     notes: string;
   }) => Promise<void>;
   onOpenProjects: () => void;
+  onBackToDashboard?: () => void;
 }
 
 type LessonTab = 'tutorial' | 'lab' | 'quiz' | 'assignment';
@@ -189,6 +191,7 @@ export function StudentStatisticsCourseView({
   onSubmitAttempt,
   onSubmitAssignment,
   onOpenProjects,
+  onBackToDashboard,
 }: StudentStatisticsCourseViewProps) {
   const statsModules = useMemo(
     () =>
@@ -2098,6 +2101,26 @@ export function StudentStatisticsCourseView({
                 )}
               </div>
             )}
+
+            <ModuleStepBar
+              modules={statsModules}
+              activeModuleId={activeModule.id}
+              accentColor="violet"
+              onSelectModule={(targetModuleId) => {
+                if (
+                  sectionFilter !== 'All' &&
+                  !visibleModules.some((m) => m.id === targetModuleId)
+                ) {
+                  setSectionFilter('All');
+                }
+                setSelectedModuleId(targetModuleId);
+                setSelectedLessonId('');
+                setActiveTab('tutorial');
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+              onBackToDashboard={onBackToDashboard}
+              onOpenProjects={onOpenProjects}
+            />
           </div>
         )}
       </div>

@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import {
+  ArrowLeft,
   Award,
   BarChart2,
   BarChart3,
@@ -69,14 +70,18 @@ export const ADMIN_NAV_ITEMS: NavItem[] = [
 
 interface PortalLayoutProps {
   activeTab: string;
+  previousTab?: string;
   onSelectTab: (tab: string) => void;
+  onGoBack?: () => void;
   navItems: NavItem[];
   children: React.ReactNode;
 }
 
 export function PortalLayout({
   activeTab,
+  previousTab,
   onSelectTab,
+  onGoBack,
   navItems,
   children,
 }: PortalLayoutProps) {
@@ -93,6 +98,12 @@ export function PortalLayout({
   const [verifyNotice, setVerifyNotice] = useState('');
 
   const activeLabel = navItems.find((item) => item.id === activeTab)?.label || 'Home';
+  const previousLabel =
+    previousTab === 'dashboard'
+      ? isAdmin
+        ? 'Dashboard'
+        : 'Student Portal'
+      : navItems.find((item) => item.id === previousTab)?.label || 'Previous Page';
 
   const groupedSections = navItems.reduce<{ section: string; items: NavItem[] }[]>(
     (acc, item) => {
@@ -311,10 +322,32 @@ export function PortalLayout({
             >
               <Menu className="w-5 h-5" />
             </button>
+            {onGoBack && (
+              <button
+                type="button"
+                onClick={onGoBack}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-200/80 rounded-lg transition-colors shrink-0 whitespace-nowrap"
+                title={`Back to ${previousLabel}`}
+              >
+                <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
+                <span className="hidden sm:inline">Back to {previousLabel}</span>
+                <span className="sm:hidden">Back</span>
+              </button>
+            )}
             <div className="flex items-center gap-2 text-sm min-w-0">
-              <span className="text-slate-400 hidden sm:inline whitespace-nowrap">
-                {isAdmin ? 'Admin' : 'Student Portal'}
-              </span>
+              {activeTab !== 'dashboard' ? (
+                <button
+                  type="button"
+                  onClick={() => onSelectTab('dashboard')}
+                  className="text-slate-500 hover:text-slate-900 hover:underline underline-offset-2 hidden sm:inline whitespace-nowrap transition-colors"
+                >
+                  {isAdmin ? 'Admin' : 'Student Portal'}
+                </button>
+              ) : (
+                <span className="text-slate-400 hidden sm:inline whitespace-nowrap">
+                  {isAdmin ? 'Admin' : 'Student Portal'}
+                </span>
+              )}
               <span className="text-slate-300 hidden sm:inline">/</span>
               <h1 className="font-display text-base sm:text-lg font-semibold text-slate-900 truncate">
                 {activeLabel}

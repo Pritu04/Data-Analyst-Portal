@@ -43,6 +43,7 @@ import { downloadPortalFile, uploadPortalFile } from '../../lib/fileUpload';
 import { ExcelPreset, ExcelSimulator } from '../ExcelSimulator';
 import { LessonMarkdownRenderer } from '../ui/LessonMarkdownRenderer';
 import { EmptyState, StatusTag } from '../ui/PortalPrimitives';
+import { ModuleStepBar } from './ModuleStepBar';
 
 interface StudentExcelCourseViewProps {
   modules: SyllabusModule[];
@@ -78,6 +79,7 @@ interface StudentExcelCourseViewProps {
     notes: string;
   }) => Promise<void>;
   onOpenProjects: () => void;
+  onBackToDashboard?: () => void;
 }
 
 type LessonTab = 'tutorial' | 'practice' | 'quiz' | 'assignment';
@@ -497,6 +499,7 @@ export function StudentExcelCourseView({
   onSubmitAttempt,
   onSubmitAssignment,
   onOpenProjects,
+  onBackToDashboard,
 }: StudentExcelCourseViewProps) {
   const excelModules = useMemo(
     () =>
@@ -1604,6 +1607,20 @@ export function StudentExcelCourseView({
                 )}
               </div>
             )}
+
+            <ModuleStepBar
+              modules={excelModules}
+              activeModuleId={activeModule.id}
+              accentColor="emerald"
+              onSelectModule={(targetModuleId) => {
+                setSelectedModuleId(targetModuleId);
+                setSelectedLessonId('');
+                setActiveTab('tutorial');
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+              onBackToDashboard={onBackToDashboard}
+              onOpenProjects={onOpenProjects}
+            />
           </div>
         )}
       </div>

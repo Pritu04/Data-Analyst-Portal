@@ -57,6 +57,7 @@ import {
 import { downloadPortalFile, uploadPortalFile } from '../../lib/fileUpload';
 import { LessonMarkdownRenderer } from '../ui/LessonMarkdownRenderer';
 import { EmptyState, StatusTag } from '../ui/PortalPrimitives';
+import { ModuleStepBar } from './ModuleStepBar';
 
 interface StudentPowerBICourseViewProps {
   modules: SyllabusModule[];
@@ -92,6 +93,7 @@ interface StudentPowerBICourseViewProps {
     notes: string;
   }) => Promise<void>;
   onOpenProjects: () => void;
+  onBackToDashboard?: () => void;
 }
 
 type LessonTab = 'tutorial' | 'lab' | 'quiz' | 'assignment';
@@ -471,6 +473,7 @@ export function StudentPowerBICourseView({
   onSubmitAttempt,
   onSubmitAssignment,
   onOpenProjects,
+  onBackToDashboard,
 }: StudentPowerBICourseViewProps) {
   const powerBIModules = useMemo(
     () =>
@@ -2287,6 +2290,26 @@ export function StudentPowerBICourseView({
                 )}
               </div>
             )}
+
+            <ModuleStepBar
+              modules={powerBIModules}
+              activeModuleId={activeModule.id}
+              accentColor="amber"
+              onSelectModule={(targetModuleId) => {
+                if (
+                  sectionFilter !== 'All' &&
+                  !visibleModules.some((m) => m.id === targetModuleId)
+                ) {
+                  setSectionFilter('All');
+                }
+                setSelectedModuleId(targetModuleId);
+                setSelectedLessonId('');
+                setActiveTab('tutorial');
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+              onBackToDashboard={onBackToDashboard}
+              onOpenProjects={onOpenProjects}
+            />
           </div>
         )}
       </div>

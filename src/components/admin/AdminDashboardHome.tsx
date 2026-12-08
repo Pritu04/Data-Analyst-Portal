@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   ResponsiveContainer,
   BarChart,
@@ -7,6 +7,9 @@ import {
   YAxis,
   Tooltip,
   CartesianGrid,
+  Cell,
+  PieChart,
+  Pie,
 } from 'recharts';
 import {
   ArrowRight,
@@ -17,6 +20,7 @@ import {
   ClipboardList,
   Clock,
   GraduationCap,
+  Layers,
   TrendingUp,
   Users,
 } from 'lucide-react';
@@ -46,6 +50,15 @@ interface AdminDashboardHomeProps {
   onNavigate: (tab: string) => void;
 }
 
+const TRACK_DEFINITIONS = [
+  { key: 'excel', label: 'Excel', prefix: 'excel_mod_', color: '#10b981' },
+  { key: 'sql', label: 'SQL', prefix: 'sql_mod_', color: '#4f46e5' },
+  { key: 'stats', label: 'Statistics', prefix: 'stats_mod_', color: '#8b5cf6' },
+  { key: 'pbi', label: 'Power BI', prefix: 'pbi_mod_', color: '#f59e0b' },
+  { key: 'tab', label: 'Tableau', prefix: 'tab_mod_', color: '#14b8a6' },
+  { key: 'py', label: 'Python', prefix: 'py_mod_', color: '#0ea5e9' },
+];
+
 export function AdminDashboardHome({
   students,
   modules,
@@ -58,9 +71,14 @@ export function AdminDashboardHome({
   quizAttempts,
   onNavigate,
 }: AdminDashboardHomeProps) {
+  const [chartView, setChartView] = useState<'track' | 'week'>('track');
+  const [pipelineView, setPipelineView] = useState<'cohort' | 'grading'>('cohort');
+  const [queueFilter, setQueueFilter] = useState<'all' | 'Assignment' | 'Project'>('all');
+
   const totalStudents = students.length;
   const activeInterns = students.filter((s) => s.internshipStatus === 'Active').length;
   const completedInternships = students.filter((s) => s.internshipStatus === 'Completed').length;
+  const otherStatusStudents = Math.max(0, totalStudents - activeInterns - completedInternships);
 
   const awaitingEvalAssignments = assignmentSubmissions.filter(
     (s) => s.status === 'Submitted' || s.status === 'Under Review'
@@ -86,37 +104,157 @@ export function AdminDashboardHome({
       ? Math.round(allScores.reduce((acc, v) => acc + v, 0) / allScores.length)
       : 0;
 
-  // Module completion chart across students
-  const moduleCompletionData = modules.map((m) => {
-    const modLessons = lessons.filter((l) => l.moduleId === m.id);
-    const modLessonIds = new Set(modLessons.map((l) => l.id));
-    if (totalStudents === 0 || modLessons.length === 0) {
-      return { week: `M${m.weekNumber}`, rate: 0 };
-    }
-    const completedRecords = lessonProgress.filter(
-      (lp) => lp.completed && modLessonIds.has(lp.lessonId)
-    ).length;
-    const rate = Math.round((completedRecords / (totalStudents * modLessons.length)) * 100);
-    return { week: `M${m.weekNumber}`, rate: Math.min(100, rate) };
-  });
+  const completedProgressLessonIdsByStudent = useMemo(() => {
+    const completedSet = new Set<string>();
+    lessonProgress.forEach((lp) => {
+      if (lp.completed) {
+        completedSet.add(`${lp.studentUid}:${lp.lessonId}`);
+      }
+    });
+    return completedSet;
+  }, [lessonProgress]);
 
-  // Recent submissions queue
+  const trackCompletionData = useMemo(() => {
+    const rows = TRACK_DEFINITIONS.map((track) => {
+      const trackLessons = lessons.filter((l) => l.moduleId.startsWith(track.prefix));
+      const trackLessonIds = new Set(trackLessons.map((l) => l.id));
+      const expected = totalStudents * trackLessons.length;
+      const completed =
+        expected > 0
+          ? lessonProgress.filter((lp) => lp.completed && trackLessonIds.has(lp.lessonId)).length
+          : 0;
+      const rate = expected > 0 ? Math.min(100, Math.round((completed / expected) * 100)) : 0;
+      return {
+        name: track.label,
+        rate,
+        completed,
+        expected,
+        color: track.color,
+        hasModules: modules.some((m) => m.id.startsWith(track.prefix)),
+      };
+    }).filter((r) => r.hasModules);
+
+    const coreLessons = lessons.filter(
+      (l) => !TRACK_DEFINITIONS.some((t) => l.moduleId.startsWith(t.prefix))
+    );
+    if (coreLessons.length > 0) {
+      const coreIds = new Set(coreLessons.map((l) => l.id));
+      const expected = totalStudents * coreLessons.length;
+      const completed =
+        expected > 0
+          ? lessonProgress.filter((lp) => lp.completed && coreIds.has(lp.lessonId)).length
+          : 0;
+      const rate = expected > 0 ? Math.min(100, Math.round((completed / expected) * 100)) : 0;
+      rows.unshift({
+        name: 'Core',
+        rate,
+        completed,
+        expected,
+        color: '#3b82f6',
+        hasModules: true,
+      });
+    }
+    return rows;
+  }, [modules, lessons, lessonProgress, totalStudents]);
+
+  const weekCompletionData = useMemo(() => {
+    const weekMap = new Map<number, string[]>();
+    const coreModules = modules.filter(
+      (m) => !TRACK_DEFINITIONS.some((t) => m.id.startsWith(t.prefix))
+    );
+    const sourceModules = coreModules.length > 0 ? coreModules : modules;
+
+    sourceModules.forEach((m) => {
+      const existing = weekMap.get(m.weekNumber) || [];
+      existing.push(m.id);
+      weekMap.set(m.weekNumber, existing);
+    });
+
+    return Array.from(weekMap.entries())
+      .sort(([a], [b]) => a - b)
+      .map(([weekNum, modIds]) => {
+        const modSet = new Set(modIds);
+        const weekLessons = lessons.filter((l) => modSet.has(l.moduleId));
+        const weekLessonIds = new Set(weekLessons.map((l) => l.id));
+        const expected = totalStudents * weekLessons.length;
+        const completed =
+          expected > 0
+            ? lessonProgress.filter((lp) => lp.completed && weekLessonIds.has(lp.lessonId)).length
+            : 0;
+        const rate = expected > 0 ? Math.min(100, Math.round((completed / expected) * 100)) : 0;
+        return {
+          name: `W${weekNum}`,
+          rate,
+          completed,
+          expected,
+          color: 'url(#adminWeekGrad)',
+        };
+      });
+  }, [modules, lessons, lessonProgress, totalStudents]);
+
+  const activeBarData = chartView === 'track' ? trackCompletionData : weekCompletionData;
+
+  const cohortPieData = [
+    { name: 'Active', value: activeInterns, color: '#0ea5e9' },
+    { name: 'Completed', value: completedInternships, color: '#10b981' },
+    { name: 'Other / Pending', value: otherStatusStudents, color: '#94a3b8' },
+  ].filter((d) => d.value > 0);
+
+  const allDeliverables = [...assignmentSubmissions, ...projectSubmissions];
+  const evaluatedDeliverablesCount = allDeliverables.filter((s) => s.status === 'Evaluated').length;
+  const awaitingDeliverablesCount = awaitingEvaluationCount;
+  const draftOrResubmitCount = allDeliverables.filter(
+    (s) =>
+      s.status === 'In Progress' ||
+      s.status === 'Resubmission Required' ||
+      s.status === 'Not Started'
+  ).length;
+
+  const gradingPieData = [
+    { name: 'Evaluated', value: evaluatedDeliverablesCount, color: '#10b981' },
+    { name: 'Awaiting Review', value: awaitingDeliverablesCount, color: '#f59e0b' },
+    { name: 'Draft / Resubmit', value: draftOrResubmitCount, color: '#6366f1' },
+  ].filter((d) => d.value > 0);
+
+  const activePieData = pipelineView === 'cohort' ? cohortPieData : gradingPieData;
+  const pieCenterValue = pipelineView === 'cohort' ? totalStudents : allDeliverables.length;
+  const pieCenterLabel = pipelineView === 'cohort' ? 'Students' : 'Submissions';
+
   const reviewQueue = [
     ...awaitingEvalAssignments.map((s) => ({
       id: s.id,
       studentName: s.studentName,
-      type: 'Assignment',
+      type: 'Assignment' as const,
       fileName: s.fileName,
       status: s.status,
     })),
     ...awaitingEvalProjects.map((s) => ({
       id: s.id,
       studentName: s.studentName,
-      type: 'Project',
+      type: 'Project' as const,
       fileName: s.fileName,
       status: s.status,
     })),
-  ].slice(0, 6);
+  ];
+
+  const filteredQueue =
+    queueFilter === 'all'
+      ? reviewQueue
+      : reviewQueue.filter((item) => item.type === queueFilter);
+
+  const submissionRatePct =
+    expectedTotalSubmissions > 0
+      ? Math.min(100, Math.round((submittedOrEvalCount / expectedTotalSubmissions) * 100))
+      : 0;
+  const totalReviewable = evaluatedDeliverablesCount + awaitingEvaluationCount;
+  const gradingCoveragePct =
+    totalReviewable > 0 ? Math.round((evaluatedDeliverablesCount / totalReviewable) * 100) : 0;
+  const graduationRatePct =
+    totalStudents > 0 ? Math.round((completedInternships / totalStudents) * 100) : 0;
+  const avgQuizPct =
+    quizAttempts.length > 0
+      ? Math.round(quizAttempts.reduce((acc, q) => acc + q.percentage, 0) / quizAttempts.length)
+      : 0;
 
   const kpiCards = [
     {
@@ -124,8 +262,9 @@ export function AdminDashboardHome({
       value: totalStudents,
       sub: 'Enrolled cohort',
       icon: Users,
-      cardBg: 'bg-gradient-to-br from-slate-50 to-white border-slate-200/90',
-      iconWrap: 'bg-slate-900 text-white',
+      cardStyle:
+        'bg-gradient-to-b from-slate-50/90 via-white to-white border-slate-200/90 border-t-2 border-t-slate-700',
+      iconWrap: 'bg-slate-800 text-white',
       valueColor: 'text-slate-900',
     },
     {
@@ -133,89 +272,108 @@ export function AdminDashboardHome({
       value: activeInterns,
       sub: 'Currently in track',
       icon: GraduationCap,
-      cardBg: 'bg-gradient-to-br from-sky-50/80 to-white border-sky-200/80',
+      cardStyle:
+        'bg-gradient-to-b from-sky-50/80 via-white to-white border-slate-200/90 border-t-2 border-t-sky-500',
       iconWrap: 'bg-sky-600 text-white',
       valueColor: 'text-sky-700',
     },
     {
-      label: 'Completed Internships',
+      label: 'Completed',
       value: completedInternships,
       sub: 'Graduated interns',
       icon: CheckCircle2,
-      cardBg: 'bg-gradient-to-br from-emerald-50/80 to-white border-emerald-200/80',
+      cardStyle:
+        'bg-gradient-to-b from-emerald-50/80 via-white to-white border-slate-200/90 border-t-2 border-t-emerald-500',
       iconWrap: 'bg-emerald-600 text-white',
       valueColor: 'text-emerald-700',
     },
     {
-      label: 'Pending Assignments',
+      label: 'Pending Tasks',
       value: pendingAssignmentsCount,
-      sub: 'Across cohort',
+      sub: 'Unsent across cohort',
       icon: ClipboardList,
-      cardBg: 'bg-gradient-to-br from-violet-50/75 to-white border-violet-200/80',
+      cardStyle:
+        'bg-gradient-to-b from-violet-50/80 via-white to-white border-slate-200/90 border-t-2 border-t-violet-500',
       iconWrap: 'bg-violet-600 text-white',
       valueColor: 'text-violet-700',
     },
     {
-      label: 'Awaiting Evaluation',
+      label: 'Awaiting Review',
       value: awaitingEvaluationCount,
-      sub: 'Needs mentor review',
+      sub: 'Needs mentor grading',
       icon: Clock,
-      cardBg: 'bg-gradient-to-br from-amber-50/80 to-white border-amber-200/80',
+      cardStyle:
+        'bg-gradient-to-b from-amber-50/80 via-white to-white border-slate-200/90 border-t-2 border-t-amber-500',
       iconWrap: 'bg-amber-500 text-white',
-      valueColor: 'text-amber-700',
+      valueColor: awaitingEvaluationCount > 0 ? 'text-amber-700' : 'text-slate-900',
     },
     {
       label: 'Avg Performance',
       value: allScores.length > 0 ? `${avgPerformance}%` : '—',
-      sub: 'Quizzes & evaluations',
+      sub: `${completedProgressLessonIdsByStudent.size} lessons logged`,
       icon: TrendingUp,
-      cardBg: 'bg-gradient-to-br from-indigo-50/80 to-white border-indigo-200/80',
+      cardStyle:
+        'bg-gradient-to-b from-indigo-50/80 via-white to-white border-slate-200/90 border-t-2 border-t-indigo-500',
       iconWrap: 'bg-indigo-600 text-white',
       valueColor: 'text-indigo-700',
     },
   ];
 
   return (
-    <div className="space-y-7">
-      {/* Admin Hero Overview Strip */}
-      <section className="rounded-2xl bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 text-white p-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border border-slate-800">
+    <div className="space-y-6">
+      {/* Oceanic Indigo & Emerald Executive Hero */}
+      <section className="rounded-2xl bg-gradient-to-br from-[#0f172a] via-[#1e1b4b] to-[#0d3b4c] text-white border border-indigo-900/60 p-6 sm:p-7 flex flex-col md:flex-row md:items-center md:justify-between gap-5">
         <div>
-          <div className="text-xs font-medium text-indigo-200/90">Cohort Operations &amp; Grading</div>
-          <h2 className="font-display text-xl sm:text-2xl font-bold text-white mt-1">
+          <div className="text-xs font-medium text-cyan-200/90">
+            Cohort Operations · {modules.length} Curriculum Modules · {lessons.length} Lessons
+          </div>
+          <h2 className="font-display text-2xl font-bold text-white tracking-tight mt-1.5">
             Administrator Overview
           </h2>
-          <p className="text-xs sm:text-sm text-slate-300 mt-1">
-            Monitor track completion across {modules.length} modules and review pending student
-            deliverables.
+          <p className="text-sm text-indigo-100/85 mt-1.5 max-w-2xl">
+            Monitor cohort progression across all specialized tracks, review submitted deliverables,
+            and verify certificate readiness.
           </p>
         </div>
+
         <div className="flex flex-wrap items-center gap-2.5 shrink-0">
           <button
             type="button"
             onClick={() => onNavigate('submissions')}
-            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-slate-950 bg-emerald-400 hover:bg-emerald-300 rounded-xl transition-colors whitespace-nowrap"
+            className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold text-slate-950 bg-gradient-to-r from-emerald-400 to-teal-300 hover:from-emerald-300 hover:to-teal-200 rounded-xl transition-all whitespace-nowrap shrink-0"
           >
-            <CheckSquare className="w-3.5 h-3.5" />
+            <CheckSquare className="w-4 h-4" />
             Review Queue ({awaitingEvaluationCount})
           </button>
           <button
             type="button"
             onClick={() => onNavigate('reports')}
-            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-white/10 hover:bg-white/15 border border-white/15 rounded-xl transition-colors whitespace-nowrap"
+            className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-medium text-white bg-white/10 hover:bg-white/15 border border-white/20 rounded-xl transition-colors whitespace-nowrap shrink-0"
           >
-            <BarChart3 className="w-3.5 h-3.5" />
+            <BarChart3 className="w-4 h-4" />
             Full Analytics
+          </button>
+          <button
+            type="button"
+            onClick={() => onNavigate('certificates')}
+            className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-medium text-amber-200 bg-amber-400/15 hover:bg-amber-400/25 border border-amber-300/35 rounded-xl transition-colors whitespace-nowrap shrink-0"
+          >
+            <Award className="w-4 h-4" />
+            Certificates
           </button>
         </div>
       </section>
 
-      {/* 6 Admin Summary Cards */}
+      {/* 6 Color-Coded Executive KPI Cards */}
       <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">
         {kpiCards.map((card) => {
           const Icon = card.icon;
           return (
-            <div key={card.label} className={`border rounded-xl p-5 ${card.cardBg}`}>
-              <div className="flex items-center justify-between mb-3">
+            <div
+              key={card.label}
+              className={`border rounded-xl p-5 flex flex-col justify-between ${card.cardStyle}`}
+            >
+              <div className="flex items-center justify-between gap-2 mb-3">
                 <span className="text-xs font-medium text-slate-600">{card.label}</span>
                 <span
                   className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${card.iconWrap}`}
@@ -226,128 +384,440 @@ export function AdminDashboardHome({
               <div className={`text-2xl font-bold font-mono tabular-nums ${card.valueColor}`}>
                 {card.value}
               </div>
-              <span className="text-xs text-slate-500 mt-1.5 block">{card.sub}</span>
+              <span className="text-xs text-slate-600 mt-1.5 block truncate">{card.sub}</span>
             </div>
           );
         })}
       </section>
 
+      {/* Primary Analytics Row: Track/Week Bar Chart + Cohort/Grading Donut */}
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        {/* Curriculum Completion Bar Chart */}
         <div className="lg:col-span-7 bg-white border border-slate-200/90 rounded-xl overflow-hidden">
-          <div className="px-6 py-4 bg-gradient-to-r from-indigo-50/70 to-white border-b border-slate-100 flex items-center justify-between gap-4">
+          <div className="px-6 py-4 bg-gradient-to-r from-indigo-50/75 via-sky-50/45 to-white border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h3 className="text-base font-semibold text-slate-900">
-                Cohort Module Completion Rates
+              <h3 className="font-display text-base font-bold text-slate-900">
+                Cohort Curriculum Engagement
               </h3>
-              <p className="text-xs text-slate-500 mt-0.5">
-                Average lesson completion percentage across Module 1 to Module {modules.length || 10}
+              <p className="text-xs text-slate-600 mt-0.5">
+                {chartView === 'track'
+                  ? 'Average lesson completion across specialized analyst tracks'
+                  : 'Average lesson completion across curriculum weeks'}
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() => onNavigate('reports')}
-              className="text-xs font-semibold text-indigo-600 hover:text-indigo-700 whitespace-nowrap"
-            >
-              Full Analytics
-            </button>
-          </div>
-          <div className="p-6">
-            <div className="h-64">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={moduleCompletionData}>
-                  <defs>
-                    <linearGradient id="adminModuleBarGradient" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" stopColor="#4f46e5" />
-                      <stop offset="100%" stopColor="#0ea5e9" />
-                    </linearGradient>
-                  </defs>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
-                  <XAxis dataKey="week" tick={{ fontSize: 12, fill: '#64748b' }} />
-                  <YAxis domain={[0, 100]} unit="%" tick={{ fontSize: 12, fill: '#64748b' }} />
-                  <Tooltip
-                    contentStyle={{
-                      borderRadius: '10px',
-                      border: '1px solid #e2e8f0',
-                      fontSize: '12px',
-                    }}
-                    formatter={(v: unknown) => [`${v}%`, 'Completion Rate']}
-                  />
-                  <Bar dataKey="rate" fill="url(#adminModuleBarGradient)" radius={[6, 6, 0, 0]} />
-                </BarChart>
-              </ResponsiveContainer>
+
+            <div className="inline-flex items-center bg-slate-100 p-0.5 rounded-lg border border-slate-200/80">
+              <button
+                type="button"
+                onClick={() => setChartView('track')}
+                className={`px-2.5 py-1 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
+                  chartView === 'track'
+                    ? 'bg-indigo-600 text-white'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                By Skill Track
+              </button>
+              <button
+                type="button"
+                onClick={() => setChartView('week')}
+                className={`px-2.5 py-1 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
+                  chartView === 'week'
+                    ? 'bg-indigo-600 text-white'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                By Week
+              </button>
             </div>
+          </div>
+
+          <div className="p-6">
+            {activeBarData.length === 0 ? (
+              <div className="h-64 flex flex-col items-center justify-center text-center">
+                <Layers className="w-8 h-8 text-indigo-300 mb-2" />
+                <p className="text-sm font-medium text-slate-700">No modules configured yet</p>
+                <p className="text-xs text-slate-500 mt-1">
+                  Add syllabus modules to start tracking cohort lesson engagement.
+                </p>
+              </div>
+            ) : (
+              <div className="h-64">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={activeBarData} barSize={30}>
+                    <defs>
+                      <linearGradient id="adminWeekGrad" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0%" stopColor="#4f46e5" />
+                        <stop offset="100%" stopColor="#06b6d4" />
+                      </linearGradient>
+                    </defs>
+                    <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
+                    <XAxis
+                      dataKey="name"
+                      tick={{ fontSize: 12, fill: '#475569' }}
+                      axisLine={{ stroke: '#e2e8f0' }}
+                      tickLine={false}
+                    />
+                    <YAxis
+                      domain={[0, 100]}
+                      unit="%"
+                      tick={{ fontSize: 12, fill: '#64748b' }}
+                      axisLine={false}
+                      tickLine={false}
+                    />
+                    <Tooltip
+                      cursor={{ fill: '#f1f5f9' }}
+                      contentStyle={{
+                        borderRadius: '10px',
+                        border: '1px solid #cbd5e1',
+                        fontSize: '12px',
+                        backgroundColor: '#ffffff',
+                      }}
+                      formatter={(
+                        value: unknown,
+                        _name: unknown,
+                        item: { payload?: { completed?: number; expected?: number; name?: string } }
+                      ) => {
+                        const p = item?.payload;
+                        return [
+                          `${value}% (${p?.completed ?? 0}/${p?.expected ?? 0} completions)`,
+                          p?.name || 'Track',
+                        ];
+                      }}
+                    />
+                    <Bar dataKey="rate" radius={[6, 6, 0, 0]}>
+                      {activeBarData.map((entry) => (
+                        <Cell key={entry.name} fill={entry.color} />
+                      ))}
+                    </Bar>
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            )}
           </div>
         </div>
 
+        {/* Cohort & Submission Pipeline Donut */}
         <div className="lg:col-span-5 bg-white border border-slate-200/90 rounded-xl overflow-hidden flex flex-col justify-between">
-          <div>
-            <div className="px-6 py-4 bg-gradient-to-r from-amber-50/75 to-white border-b border-slate-100 flex items-center justify-between">
-              <div className="flex items-center gap-2.5">
-                <span className="w-7 h-7 rounded-lg bg-amber-100 text-amber-700 flex items-center justify-center">
-                  <Clock className="w-3.5 h-3.5" />
-                </span>
+          <div className="px-6 py-4 bg-gradient-to-r from-sky-50/75 via-emerald-50/40 to-white border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="font-display text-base font-bold text-slate-900">
+                {pipelineView === 'cohort' ? 'Cohort Breakdown' : 'Grading Pipeline'}
+              </h3>
+              <p className="text-xs text-slate-600 mt-0.5">
+                {pipelineView === 'cohort'
+                  ? 'Distribution of student enrollment statuses'
+                  : 'Deliverable status across assignments & projects'}
+              </p>
+            </div>
+
+            <div className="inline-flex items-center bg-slate-100 p-0.5 rounded-lg border border-slate-200/80">
+              <button
+                type="button"
+                onClick={() => setPipelineView('cohort')}
+                className={`px-2.5 py-1 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
+                  pipelineView === 'cohort'
+                    ? 'bg-sky-600 text-white'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Cohort
+              </button>
+              <button
+                type="button"
+                onClick={() => setPipelineView('grading')}
+                className={`px-2.5 py-1 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
+                  pipelineView === 'grading'
+                    ? 'bg-sky-600 text-white'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Grading
+              </button>
+            </div>
+          </div>
+
+          <div className="p-6 flex-1 flex flex-col justify-center">
+            {activePieData.length === 0 ? (
+              <div className="py-10 text-center">
+                <Users className="w-8 h-8 text-sky-300 mx-auto mb-2" />
+                <p className="text-sm font-medium text-slate-700">
+                  {pipelineView === 'cohort'
+                    ? 'No students enrolled yet'
+                    : 'No submissions recorded yet'}
+                </p>
+                <p className="text-xs text-slate-500 mt-1 mb-4">
+                  {pipelineView === 'cohort'
+                    ? 'Students appear here as soon as they register.'
+                    : 'Assignment and project submissions will populate the pipeline.'}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => onNavigate(pipelineView === 'cohort' ? 'students' : 'submissions')}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg transition-colors"
+                >
+                  {pipelineView === 'cohort' ? 'Manage Students' : 'Open Grading Queue'}
+                </button>
+              </div>
+            ) : (
+              <div className="flex flex-col sm:flex-row items-center gap-6">
+                <div className="relative w-44 h-44 shrink-0">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <PieChart>
+                      <Pie
+                        data={activePieData}
+                        dataKey="value"
+                        nameKey="name"
+                        innerRadius={52}
+                        outerRadius={76}
+                        paddingAngle={3}
+                        stroke="none"
+                      >
+                        {activePieData.map((entry) => (
+                          <Cell key={entry.name} fill={entry.color} />
+                        ))}
+                      </Pie>
+                      <Tooltip
+                        contentStyle={{
+                          borderRadius: '10px',
+                          border: '1px solid #cbd5e1',
+                          fontSize: '12px',
+                          backgroundColor: '#ffffff',
+                        }}
+                      />
+                    </PieChart>
+                  </ResponsiveContainer>
+                  <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
+                    <span className="font-mono text-xl font-bold text-slate-900 tabular-nums">
+                      {pieCenterValue}
+                    </span>
+                    <span className="text-[11px] text-slate-500">{pieCenterLabel}</span>
+                  </div>
+                </div>
+
+                <div className="flex-1 w-full divide-y divide-slate-100">
+                  {activePieData.map((entry) => {
+                    const share =
+                      pieCenterValue > 0 ? Math.round((entry.value / pieCenterValue) * 100) : 0;
+                    return (
+                      <div
+                        key={entry.name}
+                        className="py-2.5 first:pt-0 last:pb-0 flex items-center justify-between gap-3"
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span
+                            className="w-2.5 h-2.5 rounded-sm shrink-0"
+                            style={{ backgroundColor: entry.color }}
+                          />
+                          <span className="text-xs font-medium text-slate-700 truncate">
+                            {entry.name}
+                          </span>
+                        </div>
+                        <div className="font-mono text-xs font-semibold text-slate-900 tabular-nums shrink-0">
+                          {entry.value} <span className="text-slate-400">({share}%)</span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      </section>
+
+      {/* Operational Action Row: Review Queue + Cohort Health Benchmarks */}
+      <section className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        {/* Submissions Awaiting Review */}
+        <div className="lg:col-span-7 bg-white border border-slate-200/90 rounded-xl overflow-hidden">
+          <div className="px-6 py-4 bg-gradient-to-r from-amber-50/80 via-orange-50/40 to-white border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <span className="w-7 h-7 rounded-lg bg-amber-500 text-white flex items-center justify-center shrink-0">
+                <Clock className="w-3.5 h-3.5" />
+              </span>
+              <div>
                 <h3 className="text-base font-semibold text-slate-900">
                   Submissions Awaiting Review
                 </h3>
               </div>
+            </div>
+
+            <div className="flex items-center gap-3">
+              <div className="inline-flex items-center bg-slate-100 p-0.5 rounded-lg border border-slate-200/80">
+                {(['all', 'Assignment', 'Project'] as const).map((filterKey) => (
+                  <button
+                    key={filterKey}
+                    type="button"
+                    onClick={() => setQueueFilter(filterKey)}
+                    className={`px-2.5 py-1 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
+                      queueFilter === filterKey
+                        ? 'bg-amber-500 text-white'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {filterKey === 'all' ? 'All' : `${filterKey}s`}
+                  </button>
+                ))}
+              </div>
               <button
                 type="button"
                 onClick={() => onNavigate('submissions')}
-                className="text-xs font-semibold text-indigo-600 hover:text-indigo-700"
+                className="text-xs font-semibold text-amber-700 hover:text-amber-800 whitespace-nowrap"
               >
                 Open Queue
               </button>
             </div>
-            <div className="p-6">
-              {reviewQueue.length === 0 ? (
-                <div className="py-10 text-center text-sm text-slate-500">
-                  No submissions waiting for review right now.
-                </div>
-              ) : (
-                <div className="divide-y divide-slate-100">
-                  {reviewQueue.map((item) => (
-                    <div key={item.id} className="py-3 first:pt-0 last:pb-0 flex items-center justify-between gap-3">
-                      <div className="min-w-0">
-                        <div className="text-sm font-medium text-slate-900 truncate">
-                          {item.studentName}
-                        </div>
-                        <div className="text-xs text-slate-500 truncate">
-                          {item.type} · {item.fileName}
-                        </div>
+          </div>
+
+          <div className="px-6 py-4">
+            {filteredQueue.length === 0 ? (
+              <div className="py-10 text-center">
+                <CheckCircle2 className="w-8 h-8 text-emerald-500 mx-auto mb-2" />
+                <p className="text-sm font-medium text-slate-800">
+                  {queueFilter === 'all'
+                    ? 'All caught up — no deliverables waiting for review'
+                    : `No ${queueFilter.toLowerCase()} submissions waiting right now`}
+                </p>
+                <p className="text-xs text-slate-500 mt-1">
+                  New student uploads will appear here for mentor evaluation.
+                </p>
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-100">
+                {filteredQueue.slice(0, 6).map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => onNavigate('submissions')}
+                    className="w-full text-left py-3 first:pt-1 last:pb-1 flex items-center justify-between gap-3 hover:bg-amber-50/40 rounded-lg px-2 -mx-2 transition-colors"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-sm font-semibold text-slate-900 truncate">
+                        {item.studentName}
                       </div>
-                      <StatusTag status={item.status} />
+                      <div className="text-xs text-slate-500 truncate mt-0.5">
+                        {item.type} · {item.fileName}
+                      </div>
                     </div>
-                  ))}
+                    <div className="flex items-center gap-3 shrink-0">
+                      <StatusTag status={item.status} />
+                      <ArrowRight className="w-3.5 h-3.5 text-amber-600" />
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Cohort Benchmarks & Quick Operations */}
+        <div className="lg:col-span-5 bg-white border border-slate-200/90 rounded-xl overflow-hidden flex flex-col justify-between">
+          <div>
+            <div className="px-6 py-4 bg-gradient-to-r from-emerald-50/75 via-teal-50/40 to-white border-b border-slate-100 flex items-center justify-between gap-3">
+              <div>
+                <h3 className="text-base font-semibold text-slate-900">Cohort Benchmarks</h3>
+                <p className="text-xs text-slate-600 mt-0.5">
+                  Live completion and evaluation coverage metrics
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => onNavigate('reports')}
+                className="text-xs font-semibold text-emerald-700 hover:text-emerald-800 whitespace-nowrap"
+              >
+                Reports
+              </button>
+            </div>
+
+            <div className="p-6 space-y-4">
+              <div>
+                <div className="flex items-center justify-between text-xs mb-1.5">
+                  <span className="font-medium text-slate-700">Assignment Submission Rate</span>
+                  <span className="font-mono font-semibold text-indigo-700 tabular-nums">
+                    {submissionRatePct}% ({submittedOrEvalCount}/{expectedTotalSubmissions})
+                  </span>
                 </div>
-              )}
+                <div className="w-full h-2 bg-indigo-100 rounded-full overflow-hidden">
+                  <div
+                    className="h-full bg-gradient-to-r from-indigo-500 to-blue-500 rounded-full transition-all"
+                    style={{ width: `${submissionRatePct}%` }}
+                  />
+                </div>
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between text-xs mb-1.5">
+                  <span className="font-medium text-slate-700">Grading Turnaround Coverage</span>
+                  <span className="font-mono font-semibold text-emerald-700 tabular-nums">
+                    {gradingCoveragePct}% ({evaluatedDeliverablesCount}/{totalReviewable})
+                  </span>
+                </div>
+                <div className="w-full h-2 bg-emerald-100 rounded-full overflow-hidden">
+                  <div
+                    className="h-full bg-gradient-to-r from-emerald-500 to-teal-500 rounded-full transition-all"
+                    style={{ width: `${gradingCoveragePct}%` }}
+                  />
+                </div>
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between text-xs mb-1.5">
+                  <span className="font-medium text-slate-700">Quiz Score Average</span>
+                  <span className="font-mono font-semibold text-sky-700 tabular-nums">
+                    {quizAttempts.length > 0
+                      ? `${avgQuizPct}% (${quizAttempts.length} attempts)`
+                      : 'No attempts yet'}
+                  </span>
+                </div>
+                <div className="w-full h-2 bg-sky-100 rounded-full overflow-hidden">
+                  <div
+                    className="h-full bg-gradient-to-r from-sky-500 to-cyan-500 rounded-full transition-all"
+                    style={{ width: `${avgQuizPct}%` }}
+                  />
+                </div>
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between text-xs mb-1.5">
+                  <span className="font-medium text-slate-700">Internship Graduation Rate</span>
+                  <span className="font-mono font-semibold text-violet-700 tabular-nums">
+                    {graduationRatePct}% ({completedInternships}/{totalStudents})
+                  </span>
+                </div>
+                <div className="w-full h-2 bg-violet-100 rounded-full overflow-hidden">
+                  <div
+                    className="h-full bg-gradient-to-r from-violet-500 to-purple-500 rounded-full transition-all"
+                    style={{ width: `${graduationRatePct}%` }}
+                  />
+                </div>
+              </div>
             </div>
           </div>
 
-          <div className="grid grid-cols-3 gap-2 px-6 py-4 bg-slate-50/70 border-t border-slate-100">
+          <div className="grid grid-cols-3 gap-2 px-6 py-4 bg-slate-50/80 border-t border-slate-100">
             <button
               type="button"
               onClick={() => onNavigate('students')}
-              className="flex items-center justify-center gap-1.5 py-2 px-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-100 rounded-lg transition-colors"
+              className="flex items-center justify-center gap-1.5 py-2 px-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-sky-50 hover:border-sky-300 rounded-lg transition-colors whitespace-nowrap"
             >
               <Users className="w-3.5 h-3.5 text-sky-600" />
               Students
             </button>
             <button
               type="button"
-              onClick={() => onNavigate('submissions')}
-              className="flex items-center justify-center gap-1.5 py-2 px-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-100 rounded-lg transition-colors"
+              onClick={() => onNavigate('syllabus')}
+              className="flex items-center justify-center gap-1.5 py-2 px-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-indigo-50 hover:border-indigo-300 rounded-lg transition-colors whitespace-nowrap"
             >
-              <CheckSquare className="w-3.5 h-3.5 text-amber-600" />
-              Grade
+              <Layers className="w-3.5 h-3.5 text-indigo-600" />
+              Modules
             </button>
             <button
               type="button"
               onClick={() => onNavigate('certificates')}
-              className="flex items-center justify-center gap-1.5 py-2 px-2 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg transition-colors"
+              className="flex items-center justify-center gap-1.5 py-2 px-2 text-xs font-semibold text-white bg-gradient-to-r from-indigo-600 to-teal-600 hover:from-indigo-700 hover:to-teal-700 rounded-lg transition-all whitespace-nowrap"
             >
               <Award className="w-3.5 h-3.5" />
               Certify
-              <ArrowRight className="w-3 h-3" />
             </button>
           </div>
         </div>

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   ResponsiveContainer,
   BarChart,
@@ -8,8 +8,7 @@ import {
   Tooltip,
   CartesianGrid,
 } from 'recharts';
-import { QRCodeSVG } from 'qrcode.react';
-import { Award, CheckCircle2, Megaphone, Printer, Save, User } from 'lucide-react';
+import { Award, CheckCircle2, Download, FileText, Megaphone, Printer, Save, User } from 'lucide-react';
 import {
   Announcement,
   Assignment,
@@ -24,6 +23,8 @@ import {
   UserProfile,
 } from '../../types/portal';
 import { EmptyState, StatusTag } from '../ui/PortalPrimitives';
+import { CertificateSheet } from '../CertificateSheet';
+import { downloadCertificateAsPdf } from '../../lib/certificatePdf';
 
 export function StudentProgressView({
   modules,
@@ -181,7 +182,24 @@ export function StudentCertificateView({
   projectsCount: number;
   completedProjectsCount: number;
 }) {
+  const [printableOpen, setPrintableOpen] = useState(false);
+  const [downloadingPdf, setDownloadingPdf] = useState(false);
+  const [pdfError, setPdfError] = useState('');
+  const certPaperRef = useRef<HTMLDivElement>(null);
   const issuedCert = certificates.find((c) => c.status === 'Issued') || certificates[0];
+
+  const handleDownloadPdf = async () => {
+    if (!issuedCert || !certPaperRef.current || downloadingPdf) return;
+    setDownloadingPdf(true);
+    setPdfError('');
+    try {
+      await downloadCertificateAsPdf(certPaperRef.current, issuedCert.certificateId);
+    } catch (err) {
+      setPdfError(err instanceof Error ? err.message : 'Unable to generate PDF document.');
+    } finally {
+      setDownloadingPdf(false);
+    }
+  };
 
   if (!issuedCert) {
     return (
@@ -230,76 +248,47 @@ export function StudentCertificateView({
           <StatusTag status={issuedCert.status} />
           <span className="text-sm text-slate-600 font-mono">{issuedCert.certificateId}</span>
         </div>
-        <button
-          type="button"
-          onClick={() => window.print()}
-          className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors"
-        >
-          <Printer className="w-4 h-4" />
-          Print / Save Certificate PDF
-        </button>
-      </div>
-
-      <div className="bg-white border-2 border-slate-300 rounded-xl p-8 sm:p-12 max-w-4xl mx-auto">
-        <div className="flex flex-wrap items-start justify-between gap-6 pb-8 border-b border-slate-200">
-          <div>
-            <p className="text-xs font-semibold text-blue-700 tracking-wide mb-2">
-              {issuedCert.organizationName}
-            </p>
-            <h2 className="text-2xl sm:text-3xl font-bold text-slate-900">
-              Certificate of Internship Completion
-            </h2>
-          </div>
-          <img
-            src="/src/assets/images/certificate_seal_emblem_1796636729379.jpg"
-            alt="Official Seal"
-            referrerPolicy="no-referrer"
-            className="w-20 h-20 object-cover rounded-lg border border-slate-200"
-          />
-        </div>
-
-        <div className="py-10 space-y-4">
-          <p className="text-sm text-slate-500">This is to certify that</p>
-          <div className="text-3xl sm:text-4xl font-bold text-slate-900 font-display">
-            {issuedCert.studentName}
-          </div>
-          <p className="text-sm sm:text-base text-slate-700 max-w-2xl leading-relaxed">
-            has successfully completed the structured <strong>{issuedCert.duration}</strong>{' '}
-            <strong>{issuedCert.internshipTitle}</strong>, demonstrating applied proficiency in
-            Excel, SQL, Python, Statistics, Data Visualization, Power BI, and end-to-end industry
-            capstone projects.
-          </p>
-        </div>
-
-        <div className="pt-8 border-t border-slate-200 grid grid-cols-1 sm:grid-cols-3 gap-6 items-end">
-          <div>
-            <div className="text-xs text-slate-500 mb-1">Completion Date</div>
-            <div className="text-sm font-semibold text-slate-900 tabular-nums">
-              {issuedCert.completionDate}
-            </div>
-            <div className="text-xs text-slate-500 mt-3 mb-1">Certificate ID</div>
-            <div className="text-xs font-mono font-semibold text-slate-900">
-              {issuedCert.certificateId}
-            </div>
-          </div>
-
-          <div>
-            <div className="text-sm font-semibold text-slate-900 border-b border-slate-300 pb-1 mb-1">
-              {issuedCert.authorizedSignatory}
-            </div>
-            <div className="text-xs text-slate-500">Authorized Signature</div>
-          </div>
-
-          <div className="flex sm:justify-end">
-            <div className="flex flex-col items-center">
-              <QRCodeSVG value={issuedCert.verificationUrl} size={88} />
-              <span className="text-[11px] text-slate-500 mt-1.5 font-mono">
-                Scan to Verify
-              </span>
-            </div>
-          </div>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => setPrintableOpen(true)}
+            className="cursor-pointer inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg transition-colors"
+          >
+            <FileText className="w-4 h-4 text-blue-600" />
+            Printable View
+          </button>
+          <button
+            type="button"
+            disabled={downloadingPdf}
+            onClick={handleDownloadPdf}
+            className="cursor-pointer inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 rounded-lg transition-colors"
+          >
+            <Download className="w-4 h-4" />
+            {downloadingPdf ? 'Generating PDF...' : 'Download as PDF'}
+          </button>
+          <button
+            type="button"
+            onClick={() => window.print()}
+            className="cursor-pointer inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors"
+          >
+            <Printer className="w-4 h-4" />
+            Print
+          </button>
         </div>
       </div>
+
+      {pdfError && (
+        <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-700 no-print">
+          {pdfError}
+        </div>
+      )}
+
+      <CertificateSheet
+        certificate={issuedCert}
+        paperRef={certPaperRef}
+        printableMode={printableOpen}
+        onClosePrintableMode={() => setPrintableOpen(false)}
+      />
     </div>
   );
 }

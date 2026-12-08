@@ -1,8 +1,17 @@
 import React, { useEffect, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
-import { ArrowLeft, CheckCircle2, Search, ShieldAlert, Award } from 'lucide-react';
+import {
+  ArrowLeft,
+  Award,
+  CheckCircle2,
+  FileText,
+  Printer,
+  Search,
+  ShieldAlert,
+} from 'lucide-react';
 import { verifyCertificateById } from '../lib/portalService';
 import { Certificate } from '../types/portal';
+import { CertificateSheet } from './CertificateSheet';
 import { StatusTag } from './ui/PortalPrimitives';
 
 interface CertificateVerificationViewProps {
@@ -18,6 +27,7 @@ export function CertificateVerificationView({
   const [loading, setLoading] = useState(false);
   const [searched, setSearched] = useState(false);
   const [certificate, setCertificate] = useState<Certificate | null>(null);
+  const [printableOpen, setPrintableOpen] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
 
   const handleLookup = async (idToVerify: string) => {
@@ -47,20 +57,20 @@ export function CertificateVerificationView({
   }, [initialCertId]);
 
   return (
-    <div className="min-h-screen bg-slate-50 py-10 px-4 sm:px-6">
-      <div className="max-w-3xl mx-auto">
+    <div className="min-h-screen bg-slate-50 py-10 px-4 sm:px-6 print:bg-white print:p-0">
+      <div className="max-w-3xl mx-auto print:max-w-none">
         {onBack && (
           <button
             type="button"
             onClick={onBack}
-            className="inline-flex items-center gap-2 text-sm font-medium text-slate-600 hover:text-slate-900 mb-6"
+            className="no-print inline-flex items-center gap-2 text-sm font-medium text-slate-600 hover:text-slate-900 mb-6"
           >
             <ArrowLeft className="w-4 h-4" />
             Back to Portal Sign In
           </button>
         )}
 
-        <div className="bg-white border border-slate-200 rounded-xl p-6 sm:p-8 mb-6">
+        <div className="no-print bg-white border border-slate-200 rounded-xl p-6 sm:p-8 mb-6">
           <div className="flex items-center gap-3 mb-2">
             <Award className="w-6 h-6 text-blue-600" />
             <h1 className="text-2xl font-bold text-slate-900">
@@ -117,7 +127,7 @@ export function CertificateVerificationView({
         )}
 
         {certificate && (
-          <div className="bg-white border border-slate-200 rounded-xl p-6 sm:p-10">
+          <div className="bg-white border border-slate-200 rounded-xl p-6 sm:p-10 no-print">
             <div className="flex flex-wrap items-center justify-between gap-4 pb-6 border-b border-slate-200 mb-6">
               <div>
                 <p className="text-xs font-medium text-slate-500 mb-1">
@@ -127,7 +137,28 @@ export function CertificateVerificationView({
                   {certificate.studentName}
                 </h2>
               </div>
-              <StatusTag status={certificate.status} />
+              <div className="flex flex-wrap items-center gap-2.5">
+                <StatusTag status={certificate.status} />
+                <button
+                  type="button"
+                  onClick={() => setPrintableOpen(true)}
+                  className="cursor-pointer inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors"
+                >
+                  <FileText className="w-3.5 h-3.5 text-blue-600" />
+                  Printable View
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPrintableOpen(true);
+                    setTimeout(() => window.print(), 120);
+                  }}
+                  className="cursor-pointer inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  Print Certificate
+                </button>
+              </div>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-3 gap-8 items-start">
@@ -194,6 +225,14 @@ export function CertificateVerificationView({
               </div>
             </div>
           </div>
+        )}
+
+        {certificate && printableOpen && (
+          <CertificateSheet
+            certificate={certificate}
+            printableMode
+            onClosePrintableMode={() => setPrintableOpen(false)}
+          />
         )}
       </div>
     </div>

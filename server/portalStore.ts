@@ -32,6 +32,7 @@ export interface StoredUser {
   email: string;
   role: UserRole;
   passwordHash: string;
+  isDemo?: boolean;
   createdAt: string;
 }
 
@@ -386,13 +387,19 @@ function recalculateLeaderboardEntry(state: PortalDbState, studentUid: string): 
 export function getAuthSetupStatus(): {
   adminClaimed: boolean;
   envAdminConfigured: boolean;
+  demoAdminEnabled: boolean;
 } {
   const db = getDb();
-  const adminClaimed = db.users.some((u) => u.role === 'admin');
+  const adminClaimed = db.users.some((u) => u.role === 'admin' && !u.isDemo);
   const envAdminConfigured = Boolean(
     process.env.ADMIN_PASSCODE && process.env.ADMIN_PASSCODE.trim().length >= 6
   );
-  return { adminClaimed, envAdminConfigured };
+  const demoDisabled = process.env.DISABLE_DEMO_LOGIN === 'true';
+  return {
+    adminClaimed,
+    envAdminConfigured,
+    demoAdminEnabled: !demoDisabled,
+  };
 }
 
 export function setupFirstAdmin(params: {
@@ -401,7 +408,7 @@ export function setupFirstAdmin(params: {
   password: string;
 }): { token: string; user: { uid: string; email: string; role: UserRole }; profile: UserProfile } {
   const db = getDb();
-  if (db.users.some((u) => u.role === 'admin')) {
+  if (db.users.some((u) => u.role === 'admin' && !u.isDemo)) {
     throw Object.assign(new Error('Administrator account has already been configured. Please sign in.'), {
       statusCode: 403,
     });
@@ -629,6 +636,158 @@ export function loginWithCredentials(params: {
     token: signSessionToken(user),
     user: { uid: user.uid, email: user.email, role: user.role },
     profile,
+  };
+}
+
+function ensureDemoStudentAccount(db: PortalDbState): { user: StoredUser; profile: UserProfile; changed: boolean } {
+  const demoUid = 'demo_student_01';
+  const demoEmail = 'demo.student@datacraft.academy';
+  const now = nowIso();
+  let changed = false;
+
+  let user = db.users.find((u) => u.uid === demoUid);
+  if (!user) {
+    user = {
+      uid: demoUid,
+      email: demoEmail,
+      role: 'student',
+      passwordHash: hashPassword(crypto.randomBytes(24).toString('hex')),
+      isDemo: true,
+      createdAt: now,
+    };
+    db.users.push(user);
+    changed = true;
+  }
+
+  let profile = db.profiles.find((p) => p.uid === demoUid);
+  if (!profile) {
+    profile = {
+      id: demoUid,
+      uid: demoUid,
+      fullName: 'Aarav Sharma (Demo)',
+      email: demoEmail,
+      phoneNumber: '+91 98765 01010',
+      collegeName: 'Pune Institute of Technology',
+      degree: 'B.Tech Data Science',
+      graduationYear: 2026,
+      role: 'student',
+      internshipStatus: 'Active',
+      programId: DEFAULT_PROGRAM_ID,
+      createdAt: now,
+      updatedAt: now,
+    };
+    db.profiles.push(profile);
+    changed = true;
+  }
+
+  // Seed initial sample lesson progress once so dashboards render realistic preview metrics
+  const hasAnyDemoProgress = db.lessonProgress.some((lp) => lp.studentUid === demoUid);
+  if (!hasAnyDemoProgress) {
+    const samplePrefixes = ['excel_mod_', 'sql_mod_', 'stats_mod_', 'pbi_mod_'];
+    for (const prefix of samplePrefixes) {
+      const sampleLesson = db.lessons.find(
+        (l) => l.isPublished && l.moduleId.startsWith(prefix)
+      );
+      if (sampleLesson) {
+        db.lessonProgress.push({
+          id: `${demoUid}_${sampleLesson.id}`,
+          studentUid: demoUid,
+          lessonId: sampleLesson.id,
+          moduleId: sampleLesson.moduleId,
+          completed: true,
+          completedAt: now,
+          updatedAt: now,
+        });
+      }
+    }
+    recalculateLeaderboardEntry(db, demoUid);
+    changed = true;
+  }
+
+  return { user, profile, changed };
+}
+
+export function loginAsDemoRole(role: UserRole): {
+  token: string;
+  user: { uid: string; email: string; role: UserRole };
+  profile: UserProfile;
+} {
+  if (role !== 'student' && role !== 'admin') {
+    throw Object.assign(new Error('Invalid demo role requested.'), { statusCode: 400 });
+  }
+
+  if (process.env.DISABLE_DEMO_LOGIN === 'true') {
+    throw Object.assign(new Error('Demo sign-in is disabled in this environment.'), {
+      statusCode: 403,
+    });
+  }
+
+  const db = getDb();
+  const demoStudent = ensureDemoStudentAccount(db);
+
+  if (role === 'student') {
+    if (demoStudent.changed) {
+      persistDb(db);
+    }
+    return {
+      token: signSessionToken(demoStudent.user),
+      user: {
+        uid: demoStudent.user.uid,
+        email: demoStudent.user.email,
+        role: demoStudent.user.role,
+      },
+      profile: demoStudent.profile,
+    };
+  }
+
+  const adminUid = 'demo_admin_01';
+  const adminEmail = 'demo.admin@datacraft.academy';
+  const now = nowIso();
+  let changed = demoStudent.changed;
+
+  let adminUser = db.users.find((u) => u.uid === adminUid);
+  if (!adminUser) {
+    adminUser = {
+      uid: adminUid,
+      email: adminEmail,
+      role: 'admin',
+      passwordHash: hashPassword(crypto.randomBytes(24).toString('hex')),
+      isDemo: true,
+      createdAt: now,
+    };
+    db.users.push(adminUser);
+    changed = true;
+  }
+
+  let adminProfile = db.profiles.find((p) => p.uid === adminUid);
+  if (!adminProfile) {
+    adminProfile = {
+      id: adminUid,
+      uid: adminUid,
+      fullName: 'Program Director (Demo)',
+      email: adminEmail,
+      phoneNumber: 'Not provided',
+      collegeName: 'DataCraft Analytics Academy',
+      degree: 'Program Administrator',
+      graduationYear: 2026,
+      role: 'admin',
+      internshipStatus: 'Active',
+      programId: DEFAULT_PROGRAM_ID,
+      createdAt: now,
+      updatedAt: now,
+    };
+    db.profiles.push(adminProfile);
+    changed = true;
+  }
+
+  if (changed) {
+    persistDb(db);
+  }
+
+  return {
+    token: signSessionToken(adminUser),
+    user: { uid: adminUser.uid, email: adminUser.email, role: adminUser.role },
+    profile: adminProfile,
   };
 }
 

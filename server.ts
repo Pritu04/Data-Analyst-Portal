@@ -25,6 +25,7 @@ import {
   getUserProfileByUid,
   initializePortalStore,
   issueCertificate,
+  loginAsDemoRole,
   loginWithCredentials,
   registerStudentAccount,
   saveAnnouncement,
@@ -208,6 +209,20 @@ app.post('/api/auth/admin-setup', (req: Request, res: Response) => {
     res.status(201).json(result);
   } catch (err) {
     sendError(res, err, 'Unable to initialize administrator account.');
+  }
+});
+
+app.post('/api/auth/demo-login', (req: Request, res: Response) => {
+  try {
+    const role = req.body?.role === 'admin' ? 'admin' : req.body?.role === 'student' ? 'student' : null;
+    if (!role) {
+      res.status(400).json({ error: 'Please specify role: student or admin.' });
+      return;
+    }
+    const result = loginAsDemoRole(role);
+    res.json(result);
+  } catch (err) {
+    sendError(res, err, 'Unable to start demo session.');
   }
 });
 

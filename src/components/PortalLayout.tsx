@@ -157,9 +157,9 @@ export function PortalLayout({
   const SidebarContent = (
     <div className="flex flex-col h-full bg-white border-r border-slate-200/90 w-64">
       <div className="px-4 py-4 border-b border-slate-200/80">
-        <div className="bg-gradient-to-br from-slate-900 via-indigo-950 to-slate-900 rounded-xl px-4 py-3.5 text-white">
+        <div className="bg-gradient-to-br from-[#0f172a] via-[#1e1b4b] to-[#0d3b4c] rounded-xl px-4 py-3.5 text-white border border-indigo-900/40">
           <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-emerald-400 to-sky-400 flex items-center justify-center text-slate-950 shrink-0">
+            <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-emerald-400 to-cyan-400 flex items-center justify-center text-slate-950 shrink-0">
               <BarChart3 className="w-4 h-4 stroke-[2.25]" />
             </div>
             <div className="min-w-0">
@@ -255,7 +255,7 @@ export function PortalLayout({
   );
 
   return (
-    <div className="min-h-screen bg-[#f4f7fb] flex">
+    <div className="min-h-screen bg-[#f4f7fb] flex print:bg-white print:block">
       {/* Desktop Sidebar */}
       <aside className="hidden lg:block shrink-0 sticky top-0 h-screen no-print">
         {SidebarContent}
@@ -342,7 +342,7 @@ export function PortalLayout({
           </div>
         </header>
 
-        <main className="flex-1 p-4 sm:p-8 max-w-[1320px] w-full mx-auto">
+        <main className="flex-1 p-4 sm:p-8 max-w-[1320px] w-full mx-auto print:p-0 print:max-w-none">
           {children}
         </main>
       </div>

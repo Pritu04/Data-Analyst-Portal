@@ -12,6 +12,7 @@ export interface AuthUser {
 export interface AdminSetupStatus {
   adminClaimed: boolean;
   envAdminConfigured: boolean;
+  demoAdminEnabled: boolean;
 }
 
 interface StudentRegistrationPayload {
@@ -40,6 +41,7 @@ interface AuthContextValue {
   refreshAdminStatus: () => Promise<void>;
   registerStudent: (data: StudentRegistrationPayload) => Promise<void>;
   loginWithEmail: (email: string, password: string, expectedRole?: UserRole) => Promise<void>;
+  loginAsDemo: (role: UserRole) => Promise<void>;
   setupFirstAdmin: (data: {
     fullName: string;
     email: string;
@@ -59,6 +61,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [adminStatus, setAdminStatus] = useState<AdminSetupStatus>({
     adminClaimed: true,
     envAdminConfigured: false,
+    demoAdminEnabled: true,
   });
 
   const refreshAdminStatus = useCallback(async () => {
@@ -67,6 +70,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setAdminStatus({
         adminClaimed: Boolean(status.adminClaimed),
         envAdminConfigured: Boolean(status.envAdminConfigured),
+        demoAdminEnabled: status.demoAdminEnabled !== false,
       });
     } catch {
       // Non-blocking fallback
@@ -115,6 +119,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const res = await apiFetch<AuthResponsePayload>('/api/auth/login', {
         method: 'POST',
         body: JSON.stringify({ email, password, expectedRole }),
+      });
+      applySession(res);
+    } finally {
+      setLoadingAction(false);
+    }
+  };
+
+  const loginAsDemo = async (role: UserRole) => {
+    setLoadingAction(true);
+    try {
+      const res = await apiFetch<AuthResponsePayload>('/api/auth/demo-login', {
+        method: 'POST',
+        body: JSON.stringify({ role }),
       });
       applySession(res);
     } finally {
@@ -172,6 +189,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         refreshAdminStatus,
         registerStudent,
         loginWithEmail,
+        loginAsDemo,
         setupFirstAdmin,
         logout,
         refreshProfile,

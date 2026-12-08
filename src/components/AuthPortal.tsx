@@ -25,6 +25,7 @@ export function AuthPortal({ onOpenVerify }: AuthPortalProps) {
     adminStatus,
     registerStudent,
     loginWithEmail,
+    loginAsDemo,
     setupFirstAdmin,
     loadingAction,
   } = useAuth();
@@ -59,6 +60,16 @@ export function AuthPortal({ onOpenVerify }: AuthPortalProps) {
     setSuccessMsg('');
     try {
       await loginWithEmail(email, password, 'student');
+    } catch (err) {
+      setErrorMsg(formatAuthError(err));
+    }
+  };
+
+  const handleDemoLogin = async (role: 'student' | 'admin') => {
+    setErrorMsg('');
+    setSuccessMsg('');
+    try {
+      await loginAsDemo(role);
     } catch (err) {
       setErrorMsg(formatAuthError(err));
     }
@@ -539,6 +550,40 @@ export function AuthPortal({ onOpenVerify }: AuthPortalProps) {
                 </button>
               </form>
             )}
+
+            {/* Instant One-Click Demo Sign-In */}
+            <div className="mt-6 pt-5 border-t border-slate-200">
+              <div className="text-xs font-medium text-slate-500 text-center mb-3">
+                Quick Preview · Instant Demo Sign In
+              </div>
+              <div
+                className={`grid gap-2.5 ${
+                  adminStatus.demoAdminEnabled ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1'
+                }`}
+              >
+                <button
+                  type="button"
+                  disabled={loadingAction}
+                  onClick={() => handleDemoLogin('student')}
+                  className="inline-flex items-center justify-center gap-2 py-2.5 px-3 text-xs font-semibold text-emerald-900 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg transition-colors disabled:opacity-60 whitespace-nowrap"
+                >
+                  <GraduationCap className="w-4 h-4 text-emerald-600 shrink-0" />
+                  Demo Student Sign In
+                </button>
+
+                {adminStatus.demoAdminEnabled && (
+                  <button
+                    type="button"
+                    disabled={loadingAction}
+                    onClick={() => handleDemoLogin('admin')}
+                    className="inline-flex items-center justify-center gap-2 py-2.5 px-3 text-xs font-semibold text-indigo-900 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-lg transition-colors disabled:opacity-60 whitespace-nowrap"
+                  >
+                    <Shield className="w-4 h-4 text-indigo-600 shrink-0" />
+                    Demo Admin Sign In
+                  </button>
+                )}
+              </div>
+            </div>
           </div>
         </div>
       </main>

@@ -99,14 +99,14 @@ export function TopStudentsLeaderboard({
   return (
     <div className="bg-white border border-slate-200/90 rounded-xl overflow-hidden">
       {/* Header */}
-      <div className="px-6 py-4 bg-gradient-to-r from-amber-50/85 via-orange-50/40 to-white border-b border-slate-100 flex items-center justify-between gap-3">
+      <div className="px-6 py-4 bg-gradient-to-r from-amber-50/85 via-orange-50/45 to-white border-b border-slate-100 flex items-center justify-between gap-3">
         <div className="flex items-center gap-2.5 min-w-0">
-          <span className="w-8 h-8 rounded-lg bg-amber-500 text-white flex items-center justify-center shrink-0">
-            <Trophy className="w-4 h-4" />
+          <span className="w-7 h-7 rounded-lg bg-amber-500 text-white flex items-center justify-center shrink-0">
+            <Trophy className="w-3.5 h-3.5" />
           </span>
           <div className="min-w-0">
             <h3 className="text-base font-semibold text-slate-900 truncate">Top Students</h3>
-            <p className="text-xs text-slate-500 truncate">
+            <p className="text-xs text-slate-600 truncate">
               Ranked by lessons completed &amp; assignment scores
             </p>
           </div>
@@ -114,7 +114,7 @@ export function TopStudentsLeaderboard({
 
         {myRank !== null && (
           <div className="text-right shrink-0">
-            <div className="text-xs font-mono font-bold tabular-nums text-amber-800">
+            <div className="text-xs font-mono font-bold tabular-nums text-amber-700">
               Rank #{myRank}
             </div>
             <div className="text-[11px] text-slate-500 tabular-nums">
@@ -125,7 +125,7 @@ export function TopStudentsLeaderboard({
       </div>
 
       {/* Leaderboard Rows */}
-      <div className="p-6">
+      <div className="px-6 py-4">
         {ranked.length === 0 ? (
           <div className="py-6 text-center">
             <Trophy className="w-8 h-8 text-amber-400 mx-auto mb-2" />
@@ -135,7 +135,7 @@ export function TopStudentsLeaderboard({
             </p>
           </div>
         ) : (
-          <div className="space-y-2.5">
+          <div className="divide-y divide-slate-100">
             {displayed.map((entry, idx) => {
               const rank = idx + 1;
               const isMe = entry.studentUid === currentStudentUid;
@@ -145,10 +145,8 @@ export function TopStudentsLeaderboard({
               return (
                 <div
                   key={entry.studentUid}
-                  className={`rounded-xl border px-3.5 py-3 transition-colors ${
-                    isMe
-                      ? 'border-emerald-300 bg-emerald-50/55'
-                      : `border-slate-100 ${rowAccent || 'bg-white'}`
+                  className={`py-3 first:pt-1 last:pb-1 transition-colors ${
+                    isMe ? 'bg-emerald-50/40 -mx-2 px-2 rounded-lg' : rowAccent ? `${rowAccent} -mx-2 px-2 rounded-lg` : ''
                   }`}
                 >
                   <div className="flex items-center justify-between gap-3">
@@ -171,7 +169,7 @@ export function TopStudentsLeaderboard({
                             </span>
                           )}
                         </div>
-                        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs text-slate-500 mt-0.5 tabular-nums">
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500 mt-0.5 tabular-nums">
                           <span className="inline-flex items-center gap-1">
                             <BookOpen className="w-3 h-3 text-indigo-500" />
                             {entry.completedLessons}
@@ -196,7 +194,7 @@ export function TopStudentsLeaderboard({
                     </div>
                   </div>
 
-                  <div className="mt-2.5 w-full h-1.5 bg-slate-200/70 rounded-full overflow-hidden">
+                  <div className="mt-2 w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
                     <div
                       className={`h-full rounded-full transition-all ${
                         isMe
@@ -215,8 +213,8 @@ export function TopStudentsLeaderboard({
             })}
 
             {showPinnedSelf && myEntry && myRank !== null && (
-              <div className="pt-2 mt-2 border-t border-dashed border-slate-200">
-                <div className="rounded-xl border border-emerald-300 bg-emerald-50/55 px-3.5 py-3 flex items-center justify-between gap-3">
+              <div className="pt-3 mt-1 border-t border-dashed border-slate-200">
+                <div className="bg-emerald-50/50 -mx-2 px-2 py-2.5 rounded-lg flex items-center justify-between gap-3">
                   <div className="flex items-center gap-3 min-w-0">
                     <span className="w-7 h-7 rounded-lg bg-emerald-600 text-white flex items-center justify-center text-xs font-mono font-bold tabular-nums shrink-0">
                       #{myRank}
@@ -249,7 +247,7 @@ export function TopStudentsLeaderboard({
         {/* Footer */}
         <div className="mt-4 pt-3.5 border-t border-slate-100 flex items-center justify-between gap-3 text-xs">
           <span className="text-slate-500">
-            10 pts per lesson + evaluated assignment marks
+            10 pts per lesson + evaluated marks
           </span>
           <div className="flex items-center gap-3 shrink-0">
             {ranked.length > 5 && (

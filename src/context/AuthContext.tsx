@@ -1,20 +1,18 @@
-import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
-import {
-  User,
-  onAuthStateChanged,
-  signInWithEmailAndPassword,
-  createUserWithEmailAndPassword,
-  signInWithPopup,
-  signOut,
-  sendPasswordResetEmail,
-  sendEmailVerification,
-  confirmPasswordReset,
-  updateProfile,
-} from 'firebase/auth';
-import { auth, googleAuthProvider, isBootstrappedAdminEmail } from '../lib/firebase';
-import { createOrSyncUserProfile, getUserProfile } from '../lib/portalService';
-import { seedInitialCurriculum } from '../lib/seedData';
-import { UserProfile } from '../types/portal';
+import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import { apiFetch, setAuthToken } from '../lib/authSession';
+import { getUserProfile } from '../lib/portalService';
+import type { UserProfile, UserRole } from '../types/portal';
+
+export interface AuthUser {
+  uid: string;
+  email: string;
+  role: UserRole;
+}
+
+export interface AdminSetupStatus {
+  adminClaimed: boolean;
+  envAdminConfigured: boolean;
+}
 
 interface StudentRegistrationPayload {
   fullName: string;
@@ -26,156 +24,118 @@ interface StudentRegistrationPayload {
   password: string;
 }
 
+interface AuthResponsePayload {
+  token: string;
+  user: AuthUser;
+  profile: UserProfile;
+}
+
 interface AuthContextValue {
-  firebaseUser: User | null;
+  currentUser: AuthUser | null;
   profile: UserProfile | null;
   authReady: boolean;
   isAdmin: boolean;
-  emailVerified: boolean;
   loadingAction: boolean;
+  adminStatus: AdminSetupStatus;
+  refreshAdminStatus: () => Promise<void>;
   registerStudent: (data: StudentRegistrationPayload) => Promise<void>;
-  loginWithEmail: (email: string, password: string) => Promise<void>;
-  loginWithGoogle: (expectedRole?: 'student' | 'admin') => Promise<void>;
+  loginWithEmail: (email: string, password: string, expectedRole?: UserRole) => Promise<void>;
+  setupFirstAdmin: (data: {
+    fullName: string;
+    email: string;
+    password: string;
+  }) => Promise<void>;
   logout: () => Promise<void>;
-  requestPasswordReset: (email: string) => Promise<void>;
-  completePasswordReset: (oobCode: string, newPassword: string) => Promise<void>;
-  resendVerificationEmail: () => Promise<void>;
-  refreshVerificationStatus: () => Promise<boolean>;
   refreshProfile: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
-  const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
+  const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [loadingAction, setLoadingAction] = useState(false);
+  const [adminStatus, setAdminStatus] = useState<AdminSetupStatus>({
+    adminClaimed: true,
+    envAdminConfigured: false,
+  });
 
-  const inFlightSyncRef = useRef<Map<string, Promise<UserProfile>>>(new Map());
-  const pendingRegistrationRef = useRef<StudentRegistrationPayload | null>(null);
-  const checkingAdminPopupRef = useRef(false);
-
-  const loadOrBootstrapProfile = useCallback(async (user: User): Promise<UserProfile> => {
-    const existingInFlight = inFlightSyncRef.current.get(user.uid);
-    if (existingInFlight) {
-      return existingInFlight;
-    }
-
-    const syncPromise = (async () => {
-      const isBootstrappedAdmin =
-        isBootstrappedAdminEmail(user.email) && user.emailVerified;
-
-      const pendingReg =
-        pendingRegistrationRef.current &&
-        user.email &&
-        pendingRegistrationRef.current.email.trim().toLowerCase() === user.email.toLowerCase()
-          ? pendingRegistrationRef.current
-          : null;
-
-      const synced = await createOrSyncUserProfile({
-        uid: user.uid,
-        fullName:
-          pendingReg?.fullName ||
-          user.displayName ||
-          (user.email ? user.email.split('@')[0] : 'Intern Candidate'),
-        email: pendingReg?.email || user.email || '',
-        phoneNumber: pendingReg?.phoneNumber || 'Not provided',
-        collegeName:
-          pendingReg?.collegeName ||
-          (isBootstrappedAdmin ? 'DataCraft Analytics Academy' : 'Partner University'),
-        degree:
-          pendingReg?.degree || (isBootstrappedAdmin ? 'Program Director' : 'B.Tech / B.Sc'),
-        graduationYear: pendingReg?.graduationYear || 2026,
-        isAdminAccount: isBootstrappedAdmin,
-        emailVerified: user.emailVerified,
-      });
-
-      if (user.emailVerified || synced.role === 'admin' || isBootstrappedAdmin) {
-        await seedInitialCurriculum(user.uid).catch((err) =>
-          console.warn('Auto-seed skipped or failed:', err)
-        );
-      }
-
-      setProfile(synced);
-
-      return synced;
-    })();
-
-    inFlightSyncRef.current.set(user.uid, syncPromise);
+  const refreshAdminStatus = useCallback(async () => {
     try {
-      return await syncPromise;
-    } finally {
-      inFlightSyncRef.current.delete(user.uid);
+      const status = await apiFetch<AdminSetupStatus>('/api/auth/status');
+      setAdminStatus({
+        adminClaimed: Boolean(status.adminClaimed),
+        envAdminConfigured: Boolean(status.envAdminConfigured),
+      });
+    } catch {
+      // Non-blocking fallback
     }
   }, []);
 
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, async (user) => {
-      setFirebaseUser(user);
-      if (user) {
-        if (!checkingAdminPopupRef.current) {
-          try {
-            await loadOrBootstrapProfile(user);
-          } catch (err) {
-            console.error('Error loading user profile:', err);
-          }
-        }
-      } else {
-        setProfile(null);
+    let active = true;
+    (async () => {
+      await refreshAdminStatus();
+      if (active) {
+        setAuthReady(true);
       }
-      setAuthReady(true);
-    });
-    return unsubscribe;
-  }, [loadOrBootstrapProfile]);
+    })();
+    return () => {
+      active = false;
+    };
+  }, [refreshAdminStatus]);
+
+  const applySession = useCallback((res: AuthResponsePayload) => {
+    setAuthToken(res.token);
+    setCurrentUser(res.user);
+    setProfile(res.profile);
+  }, []);
 
   const registerStudent = async (data: StudentRegistrationPayload) => {
     setLoadingAction(true);
-    pendingRegistrationRef.current = data;
     try {
-      const cred = await createUserWithEmailAndPassword(auth, data.email.trim(), data.password);
-      await updateProfile(cred.user, { displayName: data.fullName.trim() }).catch(() => {});
-      await loadOrBootstrapProfile(cred.user);
-      await sendEmailVerification(cred.user).catch(() => {});
-    } finally {
-      pendingRegistrationRef.current = null;
-      setLoadingAction(false);
-    }
-  };
-
-  const loginWithEmail = async (email: string, password: string) => {
-    setLoadingAction(true);
-    try {
-      const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
-      await loadOrBootstrapProfile(cred.user);
+      const res = await apiFetch<AuthResponsePayload>('/api/auth/register', {
+        method: 'POST',
+        body: JSON.stringify(data),
+      });
+      applySession(res);
     } finally {
       setLoadingAction(false);
     }
   };
 
-  const loginWithGoogle = async (expectedRole?: 'student' | 'admin') => {
+  const loginWithEmail = async (
+    email: string,
+    password: string,
+    expectedRole?: UserRole
+  ) => {
     setLoadingAction(true);
-    if (expectedRole === 'admin') {
-      checkingAdminPopupRef.current = true;
-    }
     try {
-      const cred = await signInWithPopup(auth, googleAuthProvider);
-      if (
-        expectedRole === 'admin' &&
-        !isBootstrappedAdminEmail(cred.user.email)
-      ) {
-        const prof = await getUserProfile(cred.user.uid);
-        if (!prof || prof.role !== 'admin') {
-          await signOut(auth);
-          throw new Error(
-            'This Google account does not have administrator privileges. Please use the Student Sign In tab.'
-          );
-        }
-      }
-      checkingAdminPopupRef.current = false;
-      await loadOrBootstrapProfile(cred.user);
+      const res = await apiFetch<AuthResponsePayload>('/api/auth/login', {
+        method: 'POST',
+        body: JSON.stringify({ email, password, expectedRole }),
+      });
+      applySession(res);
     } finally {
-      checkingAdminPopupRef.current = false;
+      setLoadingAction(false);
+    }
+  };
+
+  const setupFirstAdmin = async (data: {
+    fullName: string;
+    email: string;
+    password: string;
+  }) => {
+    setLoadingAction(true);
+    try {
+      const res = await apiFetch<AuthResponsePayload>('/api/auth/admin-setup', {
+        method: 'POST',
+        body: JSON.stringify(data),
+      });
+      applySession(res);
+      await refreshAdminStatus();
+    } finally {
       setLoadingAction(false);
     }
   };
@@ -183,76 +143,37 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const logout = async () => {
     setLoadingAction(true);
     try {
-      await signOut(auth);
+      setAuthToken(null);
+      setCurrentUser(null);
       setProfile(null);
+      await refreshAdminStatus();
     } finally {
       setLoadingAction(false);
     }
-  };
-
-  const requestPasswordReset = async (email: string) => {
-    setLoadingAction(true);
-    try {
-      await sendPasswordResetEmail(auth, email.trim());
-    } finally {
-      setLoadingAction(false);
-    }
-  };
-
-  const completePasswordReset = async (oobCode: string, newPassword: string) => {
-    setLoadingAction(true);
-    try {
-      await confirmPasswordReset(auth, oobCode, newPassword);
-    } finally {
-      setLoadingAction(false);
-    }
-  };
-
-  const resendVerificationEmail = async () => {
-    if (!auth.currentUser) return;
-    await sendEmailVerification(auth.currentUser);
-  };
-
-  const refreshVerificationStatus = async () => {
-    if (!auth.currentUser) return false;
-    await auth.currentUser.reload();
-    const updatedUser = auth.currentUser;
-    setFirebaseUser(updatedUser);
-    if (updatedUser.emailVerified) {
-      await updatedUser.getIdToken(true);
-      await loadOrBootstrapProfile(updatedUser);
-    }
-    return updatedUser.emailVerified;
   };
 
   const refreshProfile = async () => {
-    if (!auth.currentUser) return;
-    const latest = await getUserProfile(auth.currentUser.uid);
+    if (!currentUser) return;
+    const latest = await getUserProfile();
     if (latest) setProfile(latest);
   };
 
-  const isAdmin = Boolean(
-    profile?.role === 'admin' ||
-      (isBootstrappedAdminEmail(firebaseUser?.email) && firebaseUser?.emailVerified)
-  );
+  const isAdmin = Boolean(currentUser?.role === 'admin' && profile?.role === 'admin');
 
   return (
     <AuthContext.Provider
       value={{
-        firebaseUser,
+        currentUser,
         profile,
         authReady,
         isAdmin,
-        emailVerified: Boolean(firebaseUser?.emailVerified),
         loadingAction,
+        adminStatus,
+        refreshAdminStatus,
         registerStudent,
         loginWithEmail,
-        loginWithGoogle,
+        setupFirstAdmin,
         logout,
-        requestPasswordReset,
-        completePasswordReset,
-        resendVerificationEmail,
-        refreshVerificationStatus,
         refreshProfile,
       }}
     >

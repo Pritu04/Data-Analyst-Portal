@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { AlertCircle, RefreshCw } from 'lucide-react';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -49,15 +49,7 @@ import {
   AdminSettingsView,
 } from './components/admin/AdminGovernanceViews';
 import * as portalService from './lib/portalService';
-import {
-  seedExcelCourseCurriculum,
-  seedPowerBICourseCurriculum,
-  seedPythonCourseCurriculum,
-  seedSqlCourseCurriculum,
-  seedStatisticsCourseCurriculum,
-  seedTableauCourseCurriculum,
-  syncDetailedTextCurriculum,
-} from './lib/seedData';
+import { syncDetailedTextCurriculum } from './lib/seedData';
 import {
   Announcement,
   Assignment,
@@ -80,12 +72,10 @@ import {
 } from './types/portal';
 
 function PortalWorkspace() {
-  const { firebaseUser, profile, authReady, isAdmin, emailVerified, refreshProfile } = useAuth();
+  const { currentUser, profile, authReady, isAdmin, refreshProfile } = useAuth();
 
   const urlParams = new URLSearchParams(window.location.search);
   const initialVerifyId = urlParams.get('verify') || '';
-  const resetMode = urlParams.get('mode') === 'resetPassword';
-  const resetOobCode = resetMode ? urlParams.get('oobCode') || '' : '';
 
   const [showVerifyPage, setShowVerifyPage] = useState(Boolean(initialVerifyId));
   const [activeTab, setActiveTab] = useState('dashboard');
@@ -119,7 +109,7 @@ function PortalWorkspace() {
   useEffect(() => {
     setActiveTab('dashboard');
     setTabHistory([]);
-  }, [firebaseUser?.uid]);
+  }, [currentUser?.uid]);
 
   // Portal Data State
   const [loadingData, setLoadingData] = useState(false);
@@ -142,225 +132,43 @@ function PortalWorkspace() {
   const [announcements, setAnnouncements] = useState<Announcement[]>([]);
   const [certificates, setCertificates] = useState<Certificate[]>([]);
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
-  const excelAutoSeededRef = useRef(false);
-  const pbiAutoSeededRef = useRef(false);
-  const pyAutoSeededRef = useRef(false);
-  const sqlAutoSeededRef = useRef(false);
-  const statsAutoSeededRef = useRef(false);
-  const tabAutoSeededRef = useRef(false);
 
   const loadPortalData = useCallback(async () => {
-    if (!firebaseUser || !profile) return;
+    if (!currentUser || !profile) return;
     setLoadingData(true);
     setDataError('');
     try {
-      const uid = firebaseUser.uid;
-      const [
-        progList,
-        modList,
-        lesList,
-        resList,
-        lpList,
-        asgnList,
-        afList,
-        asubList,
-        evalList,
-        projList,
-        psubList,
-        quizList,
-        qqList,
-        qaList,
-        annList,
-        certList,
-        allProfiles,
-        lbList,
-      ] = await Promise.all([
-        portalService.fetchPrograms(isAdmin),
-        portalService.fetchModules(isAdmin),
-        portalService.fetchLessons(isAdmin),
-        portalService.fetchLessonResources(isAdmin),
-        portalService.fetchLessonProgress(uid, isAdmin),
-        portalService.fetchAssignments(uid, isAdmin),
-        portalService.fetchAssignmentFiles(isAdmin),
-        portalService.fetchAssignmentSubmissions(uid, isAdmin),
-        portalService.fetchEvaluations(uid, isAdmin),
-        portalService.fetchProjects(isAdmin),
-        portalService.fetchProjectSubmissions(uid, isAdmin),
-        portalService.fetchQuizzes(isAdmin),
-        portalService.fetchQuizQuestions(isAdmin),
-        portalService.fetchQuizAttempts(uid, isAdmin),
-        portalService.fetchAnnouncements(isAdmin),
-        portalService.fetchCertificates(uid, isAdmin),
-        isAdmin ? portalService.fetchAllProfiles() : Promise.resolve([]),
-        portalService.fetchLeaderboard(isAdmin),
-      ]);
-
-      setPrograms(progList);
-      setModules(modList);
-      setLessons(lesList);
-      setResources(resList);
-      setLessonProgress(lpList);
-      setAssignments(asgnList);
-      setAssignmentFiles(afList);
-      setAssignmentSubmissions(asubList);
-      setEvaluations(evalList);
-      setProjects(projList);
-      setProjectSubmissions(psubList);
-      setQuizzes(quizList);
-      setQuizQuestions(qqList);
-      setQuizAttempts(qaList);
-      setAnnouncements(annList);
-      setCertificates(certList);
-      const studentProfiles = allProfiles.filter((p) => p.role === 'student');
-      setStudents(studentProfiles);
-
-      if (isAdmin && studentProfiles.length > 0) {
-        try {
-          const syncedLb = await portalService.syncCohortLeaderboardFromAdmin({
-            students: studentProfiles,
-            lessonProgress: lpList,
-            evaluations: evalList,
-            existingEntries: lbList,
-          });
-          setLeaderboard(syncedLb);
-        } catch {
-          setLeaderboard(lbList);
-        }
-      } else if (!isAdmin && emailVerified) {
-        const publishedLessonIds = new Set(lesList.map((l) => l.id));
-        const completedCount = lpList.filter(
-          (lp) => lp.completed && publishedLessonIds.has(lp.lessonId)
-        ).length;
-        const existingOwn = lbList.find((e) => e.studentUid === uid);
-        if (
-          !existingOwn ||
-          existingOwn.completedLessons !== completedCount ||
-          existingOwn.displayName !== profile.fullName
-        ) {
-          try {
-            await portalService.syncOwnLeaderboardLessons({
-              studentUid: uid,
-              displayName: profile.fullName,
-              completedLessons: completedCount,
-              emailVerified,
-            });
-            const refreshedLb = await portalService.fetchLeaderboard(false);
-            setLeaderboard(refreshedLb);
-          } catch {
-            setLeaderboard(lbList);
-          }
-        } else {
-          setLeaderboard(lbList);
-        }
-      } else {
-        setLeaderboard(lbList);
-      }
-
-      // Ensure Firestore has 8-module Excel, Power BI, Python, SQL, Statistics & Tableau courses seeded when an Admin signs in
-      if (
-        isAdmin &&
-        (!excelAutoSeededRef.current ||
-          !pbiAutoSeededRef.current ||
-          !pyAutoSeededRef.current ||
-          !sqlAutoSeededRef.current ||
-          !statsAutoSeededRef.current ||
-          !tabAutoSeededRef.current)
-      ) {
-        const shouldSeedExcel = !excelAutoSeededRef.current;
-        const shouldSeedPbi = !pbiAutoSeededRef.current;
-        const shouldSeedPy = !pyAutoSeededRef.current;
-        const shouldSeedSql = !sqlAutoSeededRef.current;
-        const shouldSeedStats = !statsAutoSeededRef.current;
-        const shouldSeedTab = !tabAutoSeededRef.current;
-        excelAutoSeededRef.current = true;
-        pbiAutoSeededRef.current = true;
-        pyAutoSeededRef.current = true;
-        sqlAutoSeededRef.current = true;
-        statsAutoSeededRef.current = true;
-        tabAutoSeededRef.current = true;
-        try {
-          const [
-            excelSeedRes,
-            pbiSeedRes,
-            pySeedRes,
-            sqlSeedRes,
-            statsSeedRes,
-            tabSeedRes,
-          ] = await Promise.all([
-            shouldSeedExcel
-              ? seedExcelCourseCurriculum(uid)
-              : Promise.resolve({ seeded: false }),
-            shouldSeedPbi
-              ? seedPowerBICourseCurriculum(uid)
-              : Promise.resolve({ seeded: false }),
-            shouldSeedPy
-              ? seedPythonCourseCurriculum(uid)
-              : Promise.resolve({ seeded: false }),
-            shouldSeedSql
-              ? seedSqlCourseCurriculum(uid)
-              : Promise.resolve({ seeded: false }),
-            shouldSeedStats
-              ? seedStatisticsCourseCurriculum(uid)
-              : Promise.resolve({ seeded: false }),
-            shouldSeedTab
-              ? seedTableauCourseCurriculum(uid)
-              : Promise.resolve({ seeded: false }),
-          ]);
-          if (
-            excelSeedRes.seeded ||
-            pbiSeedRes.seeded ||
-            pySeedRes.seeded ||
-            sqlSeedRes.seeded ||
-            statsSeedRes.seeded ||
-            tabSeedRes.seeded
-          ) {
-            const [
-              freshProgs,
-              freshMods,
-              freshLessons,
-              freshRes,
-              freshAsgns,
-              freshFiles,
-              freshProjs,
-              freshQuizzes,
-              freshQqs,
-            ] = await Promise.all([
-              portalService.fetchPrograms(true),
-              portalService.fetchModules(true),
-              portalService.fetchLessons(true),
-              portalService.fetchLessonResources(true),
-              portalService.fetchAssignments(uid, true),
-              portalService.fetchAssignmentFiles(true),
-              portalService.fetchProjects(true),
-              portalService.fetchQuizzes(true),
-              portalService.fetchQuizQuestions(true),
-            ]);
-            setPrograms(freshProgs);
-            setModules(freshMods);
-            setLessons(freshLessons);
-            setResources(freshRes);
-            setAssignments(freshAsgns);
-            setAssignmentFiles(freshFiles);
-            setProjects(freshProjs);
-            setQuizzes(freshQuizzes);
-            setQuizQuestions(freshQqs);
-          }
-        } catch {
-          // Non-blocking background sync; admin can also trigger from Settings
-        }
-      }
+      const data = await portalService.fetchPortalBootstrap();
+      setPrograms(data.programs);
+      setModules(data.modules);
+      setLessons(data.lessons);
+      setResources(data.resources);
+      setLessonProgress(data.lessonProgress);
+      setAssignments(data.assignments);
+      setAssignmentFiles(data.assignmentFiles);
+      setAssignmentSubmissions(data.assignmentSubmissions);
+      setEvaluations(data.evaluations);
+      setProjects(data.projects);
+      setProjectSubmissions(data.projectSubmissions);
+      setQuizzes(data.quizzes);
+      setQuizQuestions(data.quizQuestions);
+      setQuizAttempts(data.quizAttempts);
+      setAnnouncements(data.announcements);
+      setCertificates(data.certificates);
+      setStudents(data.students);
+      setLeaderboard(data.leaderboard);
     } catch (err) {
       setDataError(err instanceof Error ? err.message : 'Unable to load portal data.');
     } finally {
       setLoadingData(false);
     }
-  }, [firebaseUser, profile, isAdmin, emailVerified]);
+  }, [currentUser, profile]);
 
   useEffect(() => {
-    if (authReady && firebaseUser && profile) {
+    if (authReady && currentUser && profile) {
       loadPortalData();
     }
-  }, [authReady, firebaseUser, profile, loadPortalData]);
+  }, [authReady, currentUser, profile, loadPortalData]);
 
   if (showVerifyPage) {
     return (
@@ -382,13 +190,8 @@ function PortalWorkspace() {
     );
   }
 
-  if (!firebaseUser || !profile) {
-    return (
-      <AuthPortal
-        onOpenVerify={() => setShowVerifyPage(true)}
-        resetOobCode={resetOobCode}
-      />
-    );
+  if (!currentUser || !profile) {
+    return <AuthPortal onOpenVerify={() => setShowVerifyPage(true)} />;
   }
 
   const navItems = isAdmin ? ADMIN_NAV_ITEMS : STUDENT_NAV_ITEMS;
@@ -547,7 +350,7 @@ function PortalWorkspace() {
               onEvaluate={async (params) => {
                 await portalService.adminEvaluateSubmission({
                   ...params,
-                  evaluatorUid: firebaseUser.uid,
+                  evaluatorUid: currentUser.uid,
                 });
                 await loadPortalData();
               }}
@@ -592,7 +395,7 @@ function PortalWorkspace() {
           {activeTab === 'announcements' && (
             <AdminAnnouncementsView
               announcements={announcements}
-              authorUid={firebaseUser.uid}
+              authorUid={currentUser.uid}
               onSaveAnnouncement={async (ann, id) => {
                 await portalService.saveAnnouncement(ann, id);
                 await loadPortalData();
@@ -614,7 +417,7 @@ function PortalWorkspace() {
               projects={projects}
               projectSubmissions={projectSubmissions}
               certificates={certificates}
-              adminUid={firebaseUser.uid}
+              adminUid={currentUser.uid}
               onIssueCertificate={async (params) => {
                 await portalService.issueCertificate(params);
                 await loadPortalData();
@@ -642,7 +445,7 @@ function PortalWorkspace() {
           {activeTab === 'settings' && (
             <AdminSettingsView
               onSeedCurriculum={async () => {
-                const res = await syncDetailedTextCurriculum(firebaseUser.uid);
+                const res = await syncDetailedTextCurriculum(currentUser.uid);
                 await loadPortalData();
                 return res.message;
               }}
@@ -684,7 +487,7 @@ function PortalWorkspace() {
               projects={projects}
               onToggleLesson={async (lesson, completed) => {
                 await portalService.toggleLessonCompletion(
-                  firebaseUser.uid,
+                  currentUser.uid,
                   lesson.id,
                   lesson.moduleId,
                   completed
@@ -694,7 +497,7 @@ function PortalWorkspace() {
               onSubmitAttempt={async (params) => {
                 await portalService.submitQuizAttempt({
                   ...params,
-                  studentUid: firebaseUser.uid,
+                  studentUid: currentUser.uid,
                   studentName: profile.fullName,
                 });
                 await loadPortalData();
@@ -702,7 +505,7 @@ function PortalWorkspace() {
               onSubmitAssignment={async (params) => {
                 await portalService.submitAssignmentWork({
                   ...params,
-                  studentUid: firebaseUser.uid,
+                  studentUid: currentUser.uid,
                   studentName: profile.fullName,
                 });
                 await loadPortalData();
@@ -727,7 +530,7 @@ function PortalWorkspace() {
               projects={projects}
               onToggleLesson={async (lesson, completed) => {
                 await portalService.toggleLessonCompletion(
-                  firebaseUser.uid,
+                  currentUser.uid,
                   lesson.id,
                   lesson.moduleId,
                   completed
@@ -737,7 +540,7 @@ function PortalWorkspace() {
               onSubmitAttempt={async (params) => {
                 await portalService.submitQuizAttempt({
                   ...params,
-                  studentUid: firebaseUser.uid,
+                  studentUid: currentUser.uid,
                   studentName: profile.fullName,
                 });
                 await loadPortalData();
@@ -745,7 +548,7 @@ function PortalWorkspace() {
               onSubmitAssignment={async (params) => {
                 await portalService.submitAssignmentWork({
                   ...params,
-                  studentUid: firebaseUser.uid,
+                  studentUid: currentUser.uid,
                   studentName: profile.fullName,
                 });
                 await loadPortalData();
@@ -770,7 +573,7 @@ function PortalWorkspace() {
               projects={projects}
               onToggleLesson={async (lesson, completed) => {
                 await portalService.toggleLessonCompletion(
-                  firebaseUser.uid,
+                  currentUser.uid,
                   lesson.id,
                   lesson.moduleId,
                   completed
@@ -780,7 +583,7 @@ function PortalWorkspace() {
               onSubmitAttempt={async (params) => {
                 await portalService.submitQuizAttempt({
                   ...params,
-                  studentUid: firebaseUser.uid,
+                  studentUid: currentUser.uid,
                   studentName: profile.fullName,
                 });
                 await loadPortalData();
@@ -788,7 +591,7 @@ function PortalWorkspace() {
               onSubmitAssignment={async (params) => {
                 await portalService.submitAssignmentWork({
                   ...params,
-                  studentUid: firebaseUser.uid,
+                  studentUid: currentUser.uid,
                   studentName: profile.fullName,
                 });
                 await loadPortalData();
@@ -813,7 +616,7 @@ function PortalWorkspace() {
               projects={projects}
               onToggleLesson={async (lesson, completed) => {
                 await portalService.toggleLessonCompletion(
-                  firebaseUser.uid,
+                  currentUser.uid,
                   lesson.id,
                   lesson.moduleId,
                   completed
@@ -823,7 +626,7 @@ function PortalWorkspace() {
               onSubmitAttempt={async (params) => {
                 await portalService.submitQuizAttempt({
                   ...params,
-                  studentUid: firebaseUser.uid,
+                  studentUid: currentUser.uid,
                   studentName: profile.fullName,
                 });
                 await loadPortalData();
@@ -831,7 +634,7 @@ function PortalWorkspace() {
               onSubmitAssignment={async (params) => {
                 await portalService.submitAssignmentWork({
                   ...params,
-                  studentUid: firebaseUser.uid,
+                  studentUid: currentUser.uid,
                   studentName: profile.fullName,
                 });
                 await loadPortalData();
@@ -856,7 +659,7 @@ function PortalWorkspace() {
               projects={projects}
               onToggleLesson={async (lesson, completed) => {
                 await portalService.toggleLessonCompletion(
-                  firebaseUser.uid,
+                  currentUser.uid,
                   lesson.id,
                   lesson.moduleId,
                   completed
@@ -866,7 +669,7 @@ function PortalWorkspace() {
               onSubmitAttempt={async (params) => {
                 await portalService.submitQuizAttempt({
                   ...params,
-                  studentUid: firebaseUser.uid,
+                  studentUid: currentUser.uid,
                   studentName: profile.fullName,
                 });
                 await loadPortalData();
@@ -874,7 +677,7 @@ function PortalWorkspace() {
               onSubmitAssignment={async (params) => {
                 await portalService.submitAssignmentWork({
                   ...params,
-                  studentUid: firebaseUser.uid,
+                  studentUid: currentUser.uid,
                   studentName: profile.fullName,
                 });
                 await loadPortalData();
@@ -899,7 +702,7 @@ function PortalWorkspace() {
               projects={projects}
               onToggleLesson={async (lesson, completed) => {
                 await portalService.toggleLessonCompletion(
-                  firebaseUser.uid,
+                  currentUser.uid,
                   lesson.id,
                   lesson.moduleId,
                   completed
@@ -909,7 +712,7 @@ function PortalWorkspace() {
               onSubmitAttempt={async (params) => {
                 await portalService.submitQuizAttempt({
                   ...params,
-                  studentUid: firebaseUser.uid,
+                  studentUid: currentUser.uid,
                   studentName: profile.fullName,
                 });
                 await loadPortalData();
@@ -917,7 +720,7 @@ function PortalWorkspace() {
               onSubmitAssignment={async (params) => {
                 await portalService.submitAssignmentWork({
                   ...params,
-                  studentUid: firebaseUser.uid,
+                  studentUid: currentUser.uid,
                   studentName: profile.fullName,
                 });
                 await loadPortalData();
@@ -935,7 +738,7 @@ function PortalWorkspace() {
               onSubmitAssignment={async (params) => {
                 await portalService.submitAssignmentWork({
                   ...params,
-                  studentUid: firebaseUser.uid,
+                  studentUid: currentUser.uid,
                   studentName: profile.fullName,
                 });
                 await loadPortalData();
@@ -950,7 +753,7 @@ function PortalWorkspace() {
               onSubmitProject={async (params) => {
                 await portalService.submitProjectWork({
                   ...params,
-                  studentUid: firebaseUser.uid,
+                  studentUid: currentUser.uid,
                   studentName: profile.fullName,
                 });
                 await loadPortalData();
@@ -965,7 +768,7 @@ function PortalWorkspace() {
               onSubmitAttempt={async (params) => {
                 await portalService.submitQuizAttempt({
                   ...params,
-                  studentUid: firebaseUser.uid,
+                  studentUid: currentUser.uid,
                   studentName: profile.fullName,
                 });
                 await loadPortalData();
@@ -1002,7 +805,7 @@ function PortalWorkspace() {
             <StudentProfileView
               profile={profile}
               onSaveProfile={async (updates) => {
-                await portalService.updateStudentProfileDetails(firebaseUser.uid, updates);
+                await portalService.updateStudentProfileDetails(currentUser.uid, updates);
                 await refreshProfile();
               }}
             />

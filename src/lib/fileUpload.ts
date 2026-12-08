@@ -1,4 +1,4 @@
-import { auth } from './firebase';
+import { getAuthToken } from './authSession';
 import { SAMPLE_DATASETS } from './sampleDatasets';
 
 export interface UploadedFileResult {
@@ -21,12 +21,11 @@ function triggerBlobDownload(blob: Blob, fileName: string): void {
 }
 
 export async function uploadPortalFile(file: File): Promise<UploadedFileResult> {
-  const user = auth.currentUser;
-  if (!user) {
+  const token = getAuthToken();
+  if (!token) {
     throw new Error('You must be signed in to upload files.');
   }
 
-  const token = await user.getIdToken();
   const formData = new FormData();
   formData.append('file', file);
 
@@ -75,11 +74,10 @@ export async function downloadPortalFile(fileUrl: string, fallbackName: string):
   }
 
   if (fileUrl.startsWith('/api/files/')) {
-    const user = auth.currentUser;
-    if (!user) {
+    const token = getAuthToken();
+    if (!token) {
       throw new Error('Please sign in to download submitted files.');
     }
-    const token = await user.getIdToken();
     const response = await fetch(fileUrl, {
       credentials: 'same-origin',
       headers: {

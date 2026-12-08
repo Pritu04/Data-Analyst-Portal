@@ -1,7 +1,7 @@
 // Comprehensive text-first syllabus content for all 10 modules (37 lessons).
 // Designed for self-contained reading without external video lectures.
 
-import { CORE_SUBJECT_LESSONS } from './coreSubjectsSyllabus';
+import { CORE_SUBJECT_LESSONS } from './coreSubjectsSyllabus.ts';
 
 export interface DetailedLessonSpec {
   title?: string;

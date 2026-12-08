@@ -1,4 +1,4 @@
-import {
+import type {
   Assignment,
   AssignmentFile,
   Lesson,
@@ -7,7 +7,7 @@ import {
   Quiz,
   QuizQuestion,
   SyllabusModule,
-} from '../types/portal';
+} from '../types/portal.ts';
 
 export const TABLEAU_COURSE_PROGRAM_ID = 'prog_tableau_course_2026';
 

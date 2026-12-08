@@ -1,0 +1,1520 @@
+import crypto from 'crypto';
+import fs from 'fs';
+import path from 'path';
+import type {
+  Announcement,
+  Assignment,
+  AssignmentFile,
+  AssignmentSubmission,
+  Certificate,
+  Evaluation,
+  InternshipProgram,
+  LeaderboardEntry,
+  Lesson,
+  LessonProgress,
+  LessonResource,
+  Project,
+  ProjectSubmission,
+  Quiz,
+  QuizAttempt,
+  QuizQuestion,
+  SyllabusModule,
+  UserProfile,
+  UserRole,
+} from '../src/types/portal.ts';
+import {
+  DEFAULT_PROGRAM_ID,
+  buildSeedCurriculum,
+} from '../src/lib/curriculumCatalog.ts';
+
+export interface StoredUser {
+  uid: string;
+  email: string;
+  role: UserRole;
+  passwordHash: string;
+  createdAt: string;
+}
+
+export interface SessionPayload {
+  uid: string;
+  email: string;
+  role: UserRole;
+  iat: number;
+  exp: number;
+}
+
+interface PortalDbState {
+  users: StoredUser[];
+  profiles: UserProfile[];
+  programs: InternshipProgram[];
+  modules: SyllabusModule[];
+  lessons: Lesson[];
+  resources: LessonResource[];
+  lessonProgress: LessonProgress[];
+  assignments: Assignment[];
+  assignmentFiles: AssignmentFile[];
+  assignmentSubmissions: AssignmentSubmission[];
+  evaluations: Evaluation[];
+  projects: Project[];
+  projectSubmissions: ProjectSubmission[];
+  quizzes: Quiz[];
+  quizQuestions: QuizQuestion[];
+  quizAttempts: QuizAttempt[];
+  announcements: Announcement[];
+  certificates: Certificate[];
+  leaderboard: LeaderboardEntry[];
+  meta: {
+    version: number;
+    curriculumSeeded: boolean;
+    seededAt?: string;
+  };
+}
+
+const DATA_DIR = path.resolve(process.cwd(), 'data');
+const DB_FILE = path.join(DATA_DIR, 'portal-db.json');
+
+// Ephemeral per-process fallback secret if SESSION_SECRET is not provided in env
+const SESSION_SECRET =
+  process.env.SESSION_SECRET && process.env.SESSION_SECRET.length >= 16
+    ? process.env.SESSION_SECRET
+    : crypto.randomBytes(32).toString('hex');
+
+const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
+
+function nowIso(): string {
+  return new Date().toISOString();
+}
+
+export function makeSafeId(prefix: string): string {
+  const rand = crypto.randomBytes(4).toString('hex');
+  return `${prefix}_${Date.now()}_${rand}`.replace(/[^a-zA-Z0-9_\-]/g, '_');
+}
+
+function normalizeEmail(raw: string): string {
+  return raw.trim().toLowerCase().slice(0, 160);
+}
+
+function normalizeBoundedString(
+  raw: unknown,
+  minLen: number,
+  maxLen: number,
+  fallback: string
+): string {
+  if (typeof raw !== 'string') return fallback;
+  const cleaned = raw.trim().slice(0, maxLen);
+  return cleaned.length >= minLen ? cleaned : fallback;
+}
+
+export function sanitizeSafeUrl(raw: unknown, allowEmpty = true): string {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim().slice(0, 600);
+  if (!trimmed) return allowEmpty ? '' : '';
+  if (
+    trimmed.startsWith('/api/files/') ||
+    trimmed.startsWith('/api/datasets/') ||
+    trimmed.startsWith('https://') ||
+    trimmed.startsWith('http://')
+  ) {
+    return trimmed;
+  }
+  return '';
+}
+
+function hashPassword(password: string): string {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(password, salt, 64).toString('hex');
+  return `${salt}:${derived}`;
+}
+
+function verifyPassword(password: string, storedHash: string): boolean {
+  const parts = storedHash.split(':');
+  if (parts.length !== 2) return false;
+  const [salt, expectedHex] = parts;
+  if (!salt || !expectedHex || !/^[0-9a-f]+$/i.test(expectedHex)) return false;
+  const actualBuf = crypto.scryptSync(password, salt, 64);
+  const expectedBuf = Buffer.from(expectedHex, 'hex');
+  if (actualBuf.length !== expectedBuf.length) return false;
+  return crypto.timingSafeEqual(actualBuf, expectedBuf);
+}
+
+function timingSafeStringEqual(a: string, b: string): boolean {
+  const digestA = crypto.createHash('sha256').update(a).digest();
+  const digestB = crypto.createHash('sha256').update(b).digest();
+  return crypto.timingSafeEqual(digestA, digestB);
+}
+
+export function signSessionToken(user: Pick<StoredUser, 'uid' | 'email' | 'role'>): string {
+  const now = Date.now();
+  const payload: SessionPayload = {
+    uid: user.uid,
+    email: user.email,
+    role: user.role,
+    iat: now,
+    exp: now + SESSION_TTL_MS,
+  };
+  const payloadB64 = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const sig = crypto
+    .createHmac('sha256', SESSION_SECRET)
+    .update(payloadB64)
+    .digest('base64url');
+  return `${payloadB64}.${sig}`;
+}
+
+export function verifySessionToken(token: string): SessionPayload | null {
+  const parts = token.split('.');
+  if (parts.length !== 2) return null;
+  const [payloadB64, sigB64] = parts;
+  if (!payloadB64 || !sigB64) return null;
+
+  const expectedSig = crypto
+    .createHmac('sha256', SESSION_SECRET)
+    .update(payloadB64)
+    .digest('base64url');
+
+  const sigBuf = Buffer.from(sigB64);
+  const expectedBuf = Buffer.from(expectedSig);
+  if (sigBuf.length !== expectedBuf.length) return null;
+  if (!crypto.timingSafeEqual(sigBuf, expectedBuf)) return null;
+
+  try {
+    const parsed = JSON.parse(
+      Buffer.from(payloadB64, 'base64url').toString('utf8')
+    ) as SessionPayload;
+    if (!parsed.uid || !parsed.email || !parsed.role || typeof parsed.exp !== 'number') {
+      return null;
+    }
+    if (Date.now() > parsed.exp) return null;
+
+    const db = getDb();
+    const user = db.users.find((u) => u.uid === parsed.uid);
+    if (!user || user.role !== parsed.role) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function emptyDbState(): PortalDbState {
+  return {
+    users: [],
+    profiles: [],
+    programs: [],
+    modules: [],
+    lessons: [],
+    resources: [],
+    lessonProgress: [],
+    assignments: [],
+    assignmentFiles: [],
+    assignmentSubmissions: [],
+    evaluations: [],
+    projects: [],
+    projectSubmissions: [],
+    quizzes: [],
+    quizQuestions: [],
+    quizAttempts: [],
+    announcements: [],
+    certificates: [],
+    leaderboard: [],
+    meta: {
+      version: 1,
+      curriculumSeeded: false,
+    },
+  };
+}
+
+let cachedDb: PortalDbState | null = null;
+
+function persistDb(state: PortalDbState): void {
+  if (!fs.existsSync(DATA_DIR)) {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+  }
+  const tmpFile = `${DB_FILE}.${process.pid}.tmp`;
+  fs.writeFileSync(tmpFile, JSON.stringify(state, null, 2), 'utf8');
+  fs.renameSync(tmpFile, DB_FILE);
+}
+
+function upsertById<T extends { id: string }>(target: T[], incoming: T[]): { added: number; updated: number } {
+  const indexMap = new Map(target.map((item, idx) => [item.id, idx]));
+  let added = 0;
+  let updated = 0;
+  for (const item of incoming) {
+    const existingIdx = indexMap.get(item.id);
+    if (existingIdx !== undefined) {
+      target[existingIdx] = {
+        ...target[existingIdx],
+        ...item,
+        createdAt: (target[existingIdx] as { createdAt?: unknown }).createdAt ?? (item as { createdAt?: unknown }).createdAt,
+      };
+      updated++;
+    } else {
+      target.push(item);
+      indexMap.set(item.id, target.length - 1);
+      added++;
+    }
+  }
+  return { added, updated };
+}
+
+function applySeedCurriculumToState(state: PortalDbState, authorUid = 'system_admin') {
+  const bundle = buildSeedCurriculum(authorUid);
+  upsertById(state.programs, bundle.programs);
+  upsertById(state.modules, bundle.modules);
+  upsertById(state.lessons, bundle.lessons);
+  upsertById(state.resources, bundle.resources);
+  upsertById(state.assignments, bundle.assignments);
+  upsertById(state.assignmentFiles, bundle.assignmentFiles);
+  upsertById(state.projects, bundle.projects);
+  upsertById(state.quizzes, bundle.quizzes);
+  upsertById(state.quizQuestions, bundle.quizQuestions);
+  upsertById(state.announcements, bundle.announcements);
+
+  state.meta.curriculumSeeded = true;
+  state.meta.seededAt = nowIso();
+  return bundle;
+}
+
+function getDb(): PortalDbState {
+  if (cachedDb) return cachedDb;
+
+  let loaded: PortalDbState | null = null;
+  if (fs.existsSync(DB_FILE)) {
+    try {
+      const raw = fs.readFileSync(DB_FILE, 'utf8');
+      const parsed = JSON.parse(raw) as Partial<PortalDbState>;
+      loaded = {
+        ...emptyDbState(),
+        ...parsed,
+        meta: {
+          version: 1,
+          curriculumSeeded: Boolean(parsed.meta?.curriculumSeeded),
+          seededAt: parsed.meta?.seededAt,
+        },
+      };
+    } catch {
+      loaded = null;
+    }
+  }
+
+  const state = loaded ?? emptyDbState();
+  if (!state.meta.curriculumSeeded || state.programs.length === 0 || state.modules.length === 0) {
+    applySeedCurriculumToState(state, 'system_admin');
+    persistDb(state);
+  }
+  cachedDb = state;
+  return cachedDb;
+}
+
+export function initializePortalStore(): void {
+  getDb();
+}
+
+function preferV2Records<T extends { id: string }>(
+  items: T[],
+  isV2: (id: string) => boolean,
+  isDeprecatedV1: (id: string) => boolean
+): T[] {
+  if (!items.some((item) => isV2(item.id))) return items;
+  return items.filter((item) => !isDeprecatedV1(item.id));
+}
+
+export function computeLeaderboardScore(
+  entry: Pick<LeaderboardEntry, 'completedLessons' | 'totalAssignmentMarks'>
+): number {
+  return Math.round(entry.completedLessons * 10 + entry.totalAssignmentMarks);
+}
+
+function recalculateLeaderboardEntry(state: PortalDbState, studentUid: string): void {
+  const profile = state.profiles.find((p) => p.uid === studentUid);
+  if (!profile || profile.role !== 'student') return;
+
+  const publishedLessonIds = new Set(
+    state.lessons.filter((l) => l.isPublished).map((l) => l.id)
+  );
+  const completedLessons = Math.min(
+    1000,
+    state.lessonProgress.filter(
+      (lp) => lp.studentUid === studentUid && lp.completed && publishedLessonIds.has(lp.lessonId)
+    ).length
+  );
+
+  const asgnEvals = state.evaluations.filter(
+    (e) => e.studentUid === studentUid && e.targetType === 'assignment'
+  );
+  const evaluatedAssignments = Math.min(500, asgnEvals.length);
+  const totalAssignmentMarks = Math.min(
+    100000,
+    Math.round(asgnEvals.reduce((acc, e) => acc + (Number(e.marks) || 0), 0))
+  );
+  const avgAssignmentScore =
+    asgnEvals.length > 0
+      ? Math.min(
+          100,
+          Math.max(
+            0,
+            Math.round(
+              asgnEvals.reduce(
+                (acc, e) => acc + (e.maxMarks > 0 ? (e.marks / e.maxMarks) * 100 : 0),
+                0
+              ) / asgnEvals.length
+            )
+          )
+        )
+      : 0;
+
+  const entry: LeaderboardEntry = {
+    id: studentUid,
+    studentUid,
+    displayName: normalizeBoundedString(profile.fullName, 2, 120, 'Intern Candidate'),
+    completedLessons,
+    evaluatedAssignments,
+    totalAssignmentMarks,
+    avgAssignmentScore,
+    isActive: profile.internshipStatus !== 'Suspended',
+    updatedAt: nowIso(),
+  };
+
+  const idx = state.leaderboard.findIndex((l) => l.studentUid === studentUid);
+  if (idx >= 0) {
+    state.leaderboard[idx] = entry;
+  } else {
+    state.leaderboard.push(entry);
+  }
+}
+
+// --- Auth & Admin Setup ---
+
+export function getAuthSetupStatus(): {
+  adminClaimed: boolean;
+  envAdminConfigured: boolean;
+} {
+  const db = getDb();
+  const adminClaimed = db.users.some((u) => u.role === 'admin');
+  const envAdminConfigured = Boolean(
+    process.env.ADMIN_PASSCODE && process.env.ADMIN_PASSCODE.trim().length >= 6
+  );
+  return { adminClaimed, envAdminConfigured };
+}
+
+export function setupFirstAdmin(params: {
+  fullName: string;
+  email: string;
+  password: string;
+}): { token: string; user: { uid: string; email: string; role: UserRole }; profile: UserProfile } {
+  const db = getDb();
+  if (db.users.some((u) => u.role === 'admin')) {
+    throw Object.assign(new Error('Administrator account has already been configured. Please sign in.'), {
+      statusCode: 403,
+    });
+  }
+  if (process.env.ADMIN_PASSCODE && process.env.ADMIN_PASSCODE.trim().length >= 6) {
+    throw Object.assign(
+      new Error('Administrator access is managed by environment passcode. Use Admin Login to sign in.'),
+      { statusCode: 403 }
+    );
+  }
+
+  const email = normalizeEmail(params.email);
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    throw Object.assign(new Error('Please provide a valid administrator email address.'), {
+      statusCode: 400,
+    });
+  }
+  if (typeof params.password !== 'string' || params.password.length < 8) {
+    throw Object.assign(new Error('Administrator password must be at least 8 characters long.'), {
+      statusCode: 400,
+    });
+  }
+  if (db.users.some((u) => u.email === email)) {
+    throw Object.assign(new Error('This email is already registered as a student account.'), {
+      statusCode: 409,
+    });
+  }
+
+  const uid = makeSafeId('admin');
+  const now = nowIso();
+  const fullName = normalizeBoundedString(params.fullName, 2, 120, 'Program Administrator');
+
+  const user: StoredUser = {
+    uid,
+    email,
+    role: 'admin',
+    passwordHash: hashPassword(params.password),
+    createdAt: now,
+  };
+  const profile: UserProfile = {
+    id: uid,
+    uid,
+    fullName,
+    email,
+    phoneNumber: 'Not provided',
+    collegeName: 'DataCraft Analytics Academy',
+    degree: 'Program Director',
+    graduationYear: 2026,
+    role: 'admin',
+    internshipStatus: 'Active',
+    programId: DEFAULT_PROGRAM_ID,
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  db.users.push(user);
+  db.profiles.push(profile);
+  persistDb(db);
+
+  const token = signSessionToken(user);
+  return {
+    token,
+    user: { uid: user.uid, email: user.email, role: user.role },
+    profile,
+  };
+}
+
+export function registerStudentAccount(params: {
+  fullName: string;
+  email: string;
+  phoneNumber: string;
+  collegeName: string;
+  degree: string;
+  graduationYear: number;
+  password: string;
+}): { token: string; user: { uid: string; email: string; role: UserRole }; profile: UserProfile } {
+  const db = getDb();
+  const email = normalizeEmail(params.email);
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    throw Object.assign(new Error('Please enter a valid email address.'), { statusCode: 400 });
+  }
+  if (typeof params.password !== 'string' || params.password.length < 6) {
+    throw Object.assign(new Error('Password must be at least 6 characters long.'), {
+      statusCode: 400,
+    });
+  }
+  if (db.users.some((u) => u.email === email)) {
+    throw Object.assign(new Error('An account with this email already exists. Please sign in instead.'), {
+      statusCode: 409,
+    });
+  }
+
+  const uid = makeSafeId('stu');
+  const now = nowIso();
+  const rawYear = Number(params.graduationYear);
+  const graduationYear =
+    Number.isFinite(rawYear) && rawYear >= 2000 && rawYear <= 2040 ? Math.round(rawYear) : 2026;
+
+  const user: StoredUser = {
+    uid,
+    email,
+    role: 'student',
+    passwordHash: hashPassword(params.password),
+    createdAt: now,
+  };
+  const profile: UserProfile = {
+    id: uid,
+    uid,
+    fullName: normalizeBoundedString(params.fullName, 2, 120, 'Intern Candidate'),
+    email,
+    phoneNumber: normalizeBoundedString(params.phoneNumber, 5, 30, 'Not provided'),
+    collegeName: normalizeBoundedString(params.collegeName, 2, 160, 'Partner University'),
+    degree: normalizeBoundedString(params.degree, 2, 120, 'B.Tech / B.Sc'),
+    graduationYear,
+    role: 'student',
+    internshipStatus: 'Active',
+    programId: DEFAULT_PROGRAM_ID,
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  db.users.push(user);
+  db.profiles.push(profile);
+  recalculateLeaderboardEntry(db, uid);
+  persistDb(db);
+
+  const token = signSessionToken(user);
+  return {
+    token,
+    user: { uid: user.uid, email: user.email, role: user.role },
+    profile,
+  };
+}
+
+export function loginWithCredentials(params: {
+  email: string;
+  password: string;
+  expectedRole?: UserRole;
+}): { token: string; user: { uid: string; email: string; role: UserRole }; profile: UserProfile } {
+  const db = getDb();
+  const email = normalizeEmail(params.email);
+  const password = typeof params.password === 'string' ? params.password : '';
+  if (!email || !password) {
+    throw Object.assign(new Error('Email and password are required.'), { statusCode: 400 });
+  }
+
+  // Optional environment-configured admin login
+  const envPasscode = process.env.ADMIN_PASSCODE?.trim();
+  const envAdminEmail = process.env.ADMIN_EMAIL ? normalizeEmail(process.env.ADMIN_EMAIL) : '';
+  if (
+    params.expectedRole === 'admin' &&
+    envPasscode &&
+    envPasscode.length >= 6 &&
+    timingSafeStringEqual(password, envPasscode) &&
+    (!envAdminEmail || email === envAdminEmail)
+  ) {
+    let user = db.users.find((u) => u.email === email);
+    if (user && user.role !== 'admin') {
+      throw Object.assign(new Error('This email belongs to a student account.'), {
+        statusCode: 403,
+      });
+    }
+    if (!user) {
+      const uid = makeSafeId('admin');
+      const now = nowIso();
+      user = {
+        uid,
+        email,
+        role: 'admin',
+        passwordHash: hashPassword(envPasscode),
+        createdAt: now,
+      };
+      const profile: UserProfile = {
+        id: uid,
+        uid,
+        fullName: 'Program Administrator',
+        email,
+        phoneNumber: 'Not provided',
+        collegeName: 'DataCraft Analytics Academy',
+        degree: 'Program Director',
+        graduationYear: 2026,
+        role: 'admin',
+        internshipStatus: 'Active',
+        programId: DEFAULT_PROGRAM_ID,
+        createdAt: now,
+        updatedAt: now,
+      };
+      db.users.push(user);
+      db.profiles.push(profile);
+      persistDb(db);
+    }
+    const profile = db.profiles.find((p) => p.uid === user!.uid);
+    if (!profile) {
+      throw Object.assign(new Error('Administrator profile missing.'), { statusCode: 500 });
+    }
+    return {
+      token: signSessionToken(user),
+      user: { uid: user.uid, email: user.email, role: user.role },
+      profile,
+    };
+  }
+
+  const user = db.users.find((u) => u.email === email);
+  if (!user || !verifyPassword(password, user.passwordHash)) {
+    throw Object.assign(new Error('Invalid email or password.'), { statusCode: 401 });
+  }
+
+  if (params.expectedRole && user.role !== params.expectedRole) {
+    throw Object.assign(
+      new Error(
+        params.expectedRole === 'admin'
+          ? 'This account does not have administrator privileges. Please use Student Sign In.'
+          : 'This account is an administrator account. Please use the Admin Login tab.'
+      ),
+      { statusCode: 403 }
+    );
+  }
+
+  const profile = db.profiles.find((p) => p.uid === user.uid);
+  if (!profile) {
+    throw Object.assign(new Error('Account profile not found.'), { statusCode: 404 });
+  }
+
+  return {
+    token: signSessionToken(user),
+    user: { uid: user.uid, email: user.email, role: user.role },
+    profile,
+  };
+}
+
+export function getUserProfileByUid(uid: string): UserProfile | null {
+  const db = getDb();
+  return db.profiles.find((p) => p.uid === uid) || null;
+}
+
+export function updateStudentProfile(
+  uid: string,
+  updates: {
+    fullName: string;
+    phoneNumber: string;
+    collegeName: string;
+    degree: string;
+    graduationYear: number;
+  }
+): UserProfile {
+  const db = getDb();
+  const idx = db.profiles.findIndex((p) => p.uid === uid);
+  if (idx < 0) {
+    throw Object.assign(new Error('Profile not found.'), { statusCode: 404 });
+  }
+  const rawYear = Number(updates.graduationYear);
+  const graduationYear =
+    Number.isFinite(rawYear) && rawYear >= 2000 && rawYear <= 2040 ? Math.round(rawYear) : 2026;
+  const cleanName = normalizeBoundedString(updates.fullName, 2, 120, 'Intern Candidate');
+
+  db.profiles[idx] = {
+    ...db.profiles[idx],
+    fullName: cleanName,
+    phoneNumber: normalizeBoundedString(updates.phoneNumber, 5, 30, 'Not provided'),
+    collegeName: normalizeBoundedString(updates.collegeName, 2, 160, 'Partner University'),
+    degree: normalizeBoundedString(updates.degree, 2, 120, 'B.Tech / B.Sc'),
+    graduationYear,
+    updatedAt: nowIso(),
+  };
+
+  const lbIdx = db.leaderboard.findIndex((l) => l.studentUid === uid);
+  if (lbIdx >= 0) {
+    db.leaderboard[lbIdx] = {
+      ...db.leaderboard[lbIdx],
+      displayName: cleanName,
+      updatedAt: nowIso(),
+    };
+  }
+  persistDb(db);
+  return db.profiles[idx];
+}
+
+// --- Portal Scoped Queries ---
+
+export function getBootstrapData(uid: string, isAdmin: boolean) {
+  const db = getDb();
+
+  const programs = preferV2Records(
+    isAdmin ? [...db.programs] : db.programs.filter((p) => p.isActive),
+    (id) => id === 'prog_data_analyst_v2',
+    (id) => id === 'prog_data_analyst_2026'
+  );
+
+  const modules = preferV2Records(
+    isAdmin ? [...db.modules] : db.modules.filter((m) => m.isPublished),
+    (id) => id.startsWith('mod_m'),
+    (id) => id.startsWith('mod_week_')
+  ).sort((a, b) => a.orderIndex - b.orderIndex || a.weekNumber - b.weekNumber);
+
+  const lessons = preferV2Records(
+    isAdmin ? [...db.lessons] : db.lessons.filter((l) => l.isPublished),
+    (id) => id.startsWith('les_m'),
+    (id) => id.startsWith('les_w')
+  ).sort((a, b) => a.weekNumber - b.weekNumber || a.orderIndex - b.orderIndex);
+
+  const resources = preferV2Records(
+    isAdmin ? [...db.resources] : db.resources.filter((r) => r.isPublished),
+    (id) => id.startsWith('res_m'),
+    (id) => id.startsWith('res_w')
+  );
+
+  const lessonProgress = isAdmin
+    ? [...db.lessonProgress]
+    : db.lessonProgress.filter((lp) => lp.studentUid === uid);
+
+  const assignments = preferV2Records(
+    isAdmin
+      ? [...db.assignments]
+      : db.assignments.filter(
+          (a) =>
+            a.isPublished &&
+            (a.assignedToAll || a.assignedStudentUids.includes(uid))
+        ),
+    (id) => id.startsWith('asgn_v2_'),
+    (id) => /^asgn_0\d_/.test(id)
+  ).sort((a, b) => a.weekNumber - b.weekNumber);
+
+  const assignmentFiles = preferV2Records(
+    isAdmin ? [...db.assignmentFiles] : db.assignmentFiles.filter((af) => af.isPublished),
+    (id) => id.startsWith('asgn_v2_'),
+    (id) => /^asgn_0\d_/.test(id)
+  );
+
+  const assignmentSubmissions = isAdmin
+    ? [...db.assignmentSubmissions]
+    : db.assignmentSubmissions.filter((s) => s.studentUid === uid);
+
+  const evaluations = isAdmin
+    ? [...db.evaluations]
+    : db.evaluations.filter((e) => e.studentUid === uid);
+
+  const projects = preferV2Records(
+    isAdmin ? [...db.projects] : db.projects.filter((p) => p.isPublished),
+    (id) => id.startsWith('proj_v2_'),
+    (id) => /^proj_0[1-3]_/.test(id)
+  ).sort((a, b) => a.id.localeCompare(b.id));
+
+  const projectSubmissions = isAdmin
+    ? [...db.projectSubmissions]
+    : db.projectSubmissions.filter((s) => s.studentUid === uid);
+
+  const quizzes = preferV2Records(
+    isAdmin ? [...db.quizzes] : db.quizzes.filter((q) => q.isPublished),
+    (id) => id.startsWith('quiz_v2_'),
+    (id) => /^quiz_0[1-3]_/.test(id)
+  ).sort((a, b) => a.weekNumber - b.weekNumber);
+
+  const quizQuestions = preferV2Records(
+    isAdmin ? [...db.quizQuestions] : db.quizQuestions.filter((qq) => qq.isPublished),
+    (id) => id.startsWith('qq_v2_'),
+    (id) => /^q_0[1-3]_/.test(id)
+  ).sort((a, b) => a.orderIndex - b.orderIndex);
+
+  const quizAttempts = isAdmin
+    ? [...db.quizAttempts]
+    : db.quizAttempts.filter((qa) => qa.studentUid === uid);
+
+  const announcements = preferV2Records(
+    isAdmin ? [...db.announcements] : db.announcements.filter((a) => a.isPublished),
+    (id) => id.startsWith('ann_v2_'),
+    (id) => /^ann_0[1-3]_/.test(id)
+  );
+
+  const certificates = isAdmin
+    ? [...db.certificates]
+    : db.certificates.filter((c) => c.studentUid === uid);
+
+  const students = isAdmin ? db.profiles.filter((p) => p.role === 'student') : [];
+
+  const leaderboard = (isAdmin
+    ? [...db.leaderboard]
+    : db.leaderboard.filter((e) => e.isActive !== false)
+  ).sort((a, b) => {
+    const scoreDiff = computeLeaderboardScore(b) - computeLeaderboardScore(a);
+    if (scoreDiff !== 0) return scoreDiff;
+    if (b.avgAssignmentScore !== a.avgAssignmentScore) {
+      return b.avgAssignmentScore - a.avgAssignmentScore;
+    }
+    if (b.completedLessons !== a.completedLessons) {
+      return b.completedLessons - a.completedLessons;
+    }
+    return a.displayName.localeCompare(b.displayName);
+  });
+
+  return {
+    programs,
+    modules,
+    lessons,
+    resources,
+    lessonProgress,
+    assignments,
+    assignmentFiles,
+    assignmentSubmissions,
+    evaluations,
+    projects,
+    projectSubmissions,
+    quizzes,
+    quizQuestions,
+    quizAttempts,
+    announcements,
+    certificates,
+    students,
+    leaderboard,
+  };
+}
+
+// --- Student Actions ---
+
+export function toggleLessonCompletion(params: {
+  studentUid: string;
+  lessonId: string;
+  moduleId: string;
+  completed: boolean;
+}): LessonProgress {
+  const db = getDb();
+  const lesson = db.lessons.find((l) => l.id === params.lessonId && l.isPublished);
+  if (!lesson) {
+    throw Object.assign(new Error('Lesson not found.'), { statusCode: 404 });
+  }
+  const id = `${params.studentUid}_${lesson.id}`;
+  const now = nowIso();
+  const existingIdx = db.lessonProgress.findIndex((lp) => lp.id === id);
+
+  let record: LessonProgress;
+  if (existingIdx >= 0) {
+    record = {
+      ...db.lessonProgress[existingIdx],
+      completed: Boolean(params.completed),
+      completedAt: params.completed ? now : db.lessonProgress[existingIdx].completedAt,
+      updatedAt: now,
+    };
+    db.lessonProgress[existingIdx] = record;
+  } else {
+    record = {
+      id,
+      studentUid: params.studentUid,
+      lessonId: lesson.id,
+      moduleId: lesson.moduleId,
+      completed: Boolean(params.completed),
+      completedAt: params.completed ? now : undefined,
+      updatedAt: now,
+    };
+    db.lessonProgress.push(record);
+  }
+
+  recalculateLeaderboardEntry(db, params.studentUid);
+  persistDb(db);
+  return record;
+}
+
+export function syncOwnLeaderboard(studentUid: string): LeaderboardEntry[] {
+  const db = getDb();
+  recalculateLeaderboardEntry(db, studentUid);
+  persistDb(db);
+  return getBootstrapData(studentUid, false).leaderboard;
+}
+
+export function submitAssignmentWork(params: {
+  assignmentId: string;
+  studentUid: string;
+  studentName: string;
+  status: 'In Progress' | 'Submitted';
+  fileName: string;
+  fileUrl: string;
+  fileType: string;
+  fileSize: number;
+  notes: string;
+}): AssignmentSubmission {
+  const db = getDb();
+  const assignment = db.assignments.find((a) => a.id === params.assignmentId && a.isPublished);
+  if (!assignment) {
+    throw Object.assign(new Error('Assignment not found.'), { statusCode: 404 });
+  }
+  if (!assignment.submissionsEnabled) {
+    throw Object.assign(new Error('Submissions are currently closed for this assignment.'), {
+      statusCode: 403,
+    });
+  }
+  if (!assignment.assignedToAll && !assignment.assignedStudentUids.includes(params.studentUid)) {
+    throw Object.assign(new Error('You are not assigned to this assignment.'), { statusCode: 403 });
+  }
+
+  const safeStatus = params.status === 'In Progress' ? 'In Progress' : 'Submitted';
+  const id = `${assignment.id}_${params.studentUid}`;
+  const now = nowIso();
+  const existingIdx = db.assignmentSubmissions.findIndex((s) => s.id === id);
+
+  const safeFileUrl = sanitizeSafeUrl(params.fileUrl);
+  const record: AssignmentSubmission = {
+    id,
+    assignmentId: assignment.id,
+    studentUid: params.studentUid,
+    studentName: normalizeBoundedString(params.studentName, 2, 120, 'Intern Candidate'),
+    status: safeStatus,
+    fileName: normalizeBoundedString(params.fileName, 0, 200, ''),
+    fileUrl: safeFileUrl,
+    fileType: normalizeBoundedString(params.fileType, 0, 80, ''),
+    fileSize: Math.max(0, Number(params.fileSize) || 0),
+    notes: normalizeBoundedString(params.notes, 0, 2000, ''),
+    submittedAt: existingIdx >= 0 ? db.assignmentSubmissions[existingIdx].submittedAt || now : now,
+    updatedAt: now,
+  };
+
+  if (existingIdx >= 0) {
+    db.assignmentSubmissions[existingIdx] = record;
+  } else {
+    db.assignmentSubmissions.push(record);
+  }
+  persistDb(db);
+  return record;
+}
+
+export function submitProjectWork(params: {
+  projectId: string;
+  studentUid: string;
+  studentName: string;
+  fileName: string;
+  fileUrl: string;
+  fileType: string;
+  repoOrDashboardUrl: string;
+  notes: string;
+}): ProjectSubmission {
+  const db = getDb();
+  const project = db.projects.find((p) => p.id === params.projectId && p.isPublished);
+  if (!project) {
+    throw Object.assign(new Error('Project not found.'), { statusCode: 404 });
+  }
+
+  const id = `${project.id}_${params.studentUid}`;
+  const now = nowIso();
+  const existingIdx = db.projectSubmissions.findIndex((s) => s.id === id);
+
+  const record: ProjectSubmission = {
+    id,
+    projectId: project.id,
+    studentUid: params.studentUid,
+    studentName: normalizeBoundedString(params.studentName, 2, 120, 'Intern Candidate'),
+    status: 'Submitted',
+    fileName: normalizeBoundedString(params.fileName, 0, 200, ''),
+    fileUrl: sanitizeSafeUrl(params.fileUrl),
+    fileType: normalizeBoundedString(params.fileType, 0, 80, ''),
+    repoOrDashboardUrl: sanitizeSafeUrl(params.repoOrDashboardUrl),
+    notes: normalizeBoundedString(params.notes, 0, 2000, ''),
+    submittedAt: existingIdx >= 0 ? db.projectSubmissions[existingIdx].submittedAt || now : now,
+    updatedAt: now,
+  };
+
+  if (existingIdx >= 0) {
+    db.projectSubmissions[existingIdx] = record;
+  } else {
+    db.projectSubmissions.push(record);
+  }
+  persistDb(db);
+  return record;
+}
+
+export function submitQuizAttempt(params: {
+  quizId: string;
+  studentUid: string;
+  studentName: string;
+  answers: number[];
+  timeSpentSeconds: number;
+}): QuizAttempt {
+  const db = getDb();
+  const quiz = db.quizzes.find((q) => q.id === params.quizId && q.isPublished);
+  if (!quiz) {
+    throw Object.assign(new Error('Quiz not found.'), { statusCode: 404 });
+  }
+
+  const questions = db.quizQuestions
+    .filter((qq) => qq.quizId === quiz.id && qq.isPublished)
+    .sort((a, b) => a.orderIndex - b.orderIndex);
+
+  const answers = Array.isArray(params.answers)
+    ? params.answers.slice(0, 100).map((a) => (Number.isInteger(a) ? a : -1))
+    : [];
+
+  // Recompute score authoritatively on server
+  let score = 0;
+  let totalPoints = 0;
+  questions.forEach((q, idx) => {
+    const pts = Math.max(0, Number(q.points) || 10);
+    totalPoints += pts;
+    if (answers[idx] === q.correctIndex) {
+      score += pts;
+    }
+  });
+  const percentage = totalPoints > 0 ? Math.round((score / totalPoints) * 100) : 0;
+  const passed = percentage >= (quiz.passingPercentage || 70);
+
+  const attempt: QuizAttempt = {
+    id: makeSafeId('qa'),
+    quizId: quiz.id,
+    quizTitle: quiz.title.slice(0, 180),
+    studentUid: params.studentUid,
+    studentName: normalizeBoundedString(params.studentName, 2, 120, 'Intern Candidate'),
+    answers,
+    score,
+    totalPoints,
+    percentage,
+    passed,
+    timeSpentSeconds: Math.max(0, Math.min(36000, Math.round(Number(params.timeSpentSeconds) || 0))),
+    completedAt: nowIso(),
+  };
+
+  db.quizAttempts.push(attempt);
+  persistDb(db);
+  return attempt;
+}
+
+// --- Public Certificate Verification ---
+
+export function verifyCertificateById(certificateId: string): Certificate | null {
+  const cleanId = certificateId.trim();
+  if (!cleanId || !/^[a-zA-Z0-9_\-]+$/.test(cleanId)) return null;
+  const db = getDb();
+  return db.certificates.find((c) => c.certificateId === cleanId || c.id === cleanId) || null;
+}
+
+// --- Admin Actions ---
+
+export function adminUpdateStudentStatus(
+  studentUid: string,
+  internshipStatus: UserProfile['internshipStatus']
+): void {
+  const allowed: UserProfile['internshipStatus'][] = ['Active', 'Completed', 'Suspended', 'Pending'];
+  if (!allowed.includes(internshipStatus)) {
+    throw Object.assign(new Error('Invalid internship status.'), { statusCode: 400 });
+  }
+  const db = getDb();
+  const idx = db.profiles.findIndex((p) => p.uid === studentUid);
+  if (idx < 0) {
+    throw Object.assign(new Error('Student profile not found.'), { statusCode: 404 });
+  }
+  db.profiles[idx] = {
+    ...db.profiles[idx],
+    internshipStatus,
+    updatedAt: nowIso(),
+  };
+  recalculateLeaderboardEntry(db, studentUid);
+  persistDb(db);
+}
+
+export function saveProgram(
+  program: Omit<InternshipProgram, 'id' | 'createdAt' | 'updatedAt'>,
+  existingId?: string
+): InternshipProgram {
+  const db = getDb();
+  const id = existingId || makeSafeId('prog');
+  const now = nowIso();
+  const idx = db.programs.findIndex((p) => p.id === id);
+  const record: InternshipProgram = {
+    id,
+    title: normalizeBoundedString(program.title, 1, 160, 'Internship Program'),
+    description: normalizeBoundedString(program.description, 0, 2000, ''),
+    durationWeeks: Math.max(1, Math.min(104, Number(program.durationWeeks) || 12)),
+    organizationName: normalizeBoundedString(program.organizationName, 1, 160, 'DataCraft Analytics Academy'),
+    authorizedSignatory: normalizeBoundedString(program.authorizedSignatory, 1, 160, 'Director'),
+    isActive: Boolean(program.isActive),
+    createdAt: idx >= 0 ? db.programs[idx].createdAt : now,
+    updatedAt: now,
+  };
+  if (idx >= 0) db.programs[idx] = record;
+  else db.programs.push(record);
+  persistDb(db);
+  return record;
+}
+
+export function saveModule(
+  mod: Omit<SyllabusModule, 'id' | 'createdAt' | 'updatedAt'>,
+  existingId?: string
+): string {
+  const db = getDb();
+  const id = existingId || makeSafeId('mod');
+  const now = nowIso();
+  const idx = db.modules.findIndex((m) => m.id === id);
+  const record: SyllabusModule = {
+    id,
+    programId: mod.programId || DEFAULT_PROGRAM_ID,
+    weekNumber: Number(mod.weekNumber) || 1,
+    title: normalizeBoundedString(mod.title, 1, 180, 'Untitled Module'),
+    description: normalizeBoundedString(mod.description, 0, 2500, ''),
+    objectives: Array.isArray(mod.objectives)
+      ? mod.objectives.map((o) => String(o).trim()).filter(Boolean).slice(0, 20)
+      : [],
+    practicalExercise: normalizeBoundedString(mod.practicalExercise, 0, 2500, ''),
+    orderIndex: Number(mod.orderIndex) || 1,
+    isPublished: Boolean(mod.isPublished),
+    createdAt: idx >= 0 ? db.modules[idx].createdAt : now,
+    updatedAt: now,
+  };
+  if (idx >= 0) db.modules[idx] = record;
+  else db.modules.push(record);
+  persistDb(db);
+  return id;
+}
+
+export function deleteModule(moduleId: string): void {
+  const db = getDb();
+  db.modules = db.modules.filter((m) => m.id !== moduleId);
+  persistDb(db);
+}
+
+export function saveLesson(
+  les: Omit<Lesson, 'id' | 'createdAt' | 'updatedAt'>,
+  existingId?: string
+): string {
+  const db = getDb();
+  const id = existingId || makeSafeId('les');
+  const now = nowIso();
+  const idx = db.lessons.findIndex((l) => l.id === id);
+  const record: Lesson = {
+    id,
+    moduleId: les.moduleId,
+    weekNumber: Number(les.weekNumber) || 1,
+    title: normalizeBoundedString(les.title, 1, 180, 'Untitled Lesson'),
+    summary: normalizeBoundedString(les.summary, 0, 1000, ''),
+    content: normalizeBoundedString(les.content, 0, 15000, ''),
+    videoUrl: sanitizeSafeUrl(les.videoUrl),
+    durationMinutes: Number(les.durationMinutes) || 30,
+    orderIndex: Number(les.orderIndex) || 1,
+    isPublished: Boolean(les.isPublished),
+    createdAt: idx >= 0 ? db.lessons[idx].createdAt : now,
+    updatedAt: now,
+  };
+  if (idx >= 0) db.lessons[idx] = record;
+  else db.lessons.push(record);
+  persistDb(db);
+  return id;
+}
+
+export function deleteLesson(lessonId: string): void {
+  const db = getDb();
+  db.lessons = db.lessons.filter((l) => l.id !== lessonId);
+  persistDb(db);
+}
+
+export function createLessonResource(res: Omit<LessonResource, 'id' | 'createdAt'>): string {
+  const db = getDb();
+  const id = makeSafeId('res');
+  const record: LessonResource = {
+    id,
+    lessonId: res.lessonId || '',
+    moduleId: res.moduleId,
+    title: normalizeBoundedString(res.title, 1, 180, 'Resource'),
+    resourceType: res.resourceType,
+    fileUrl: sanitizeSafeUrl(res.fileUrl),
+    fileName: normalizeBoundedString(res.fileName, 1, 200, 'resource'),
+    isPublished: Boolean(res.isPublished),
+    createdAt: nowIso(),
+  };
+  db.resources.push(record);
+  persistDb(db);
+  return id;
+}
+
+export function deleteLessonResource(resourceId: string): void {
+  const db = getDb();
+  db.resources = db.resources.filter((r) => r.id !== resourceId);
+  persistDb(db);
+}
+
+export function saveAssignment(
+  asgn: Omit<Assignment, 'id' | 'createdAt' | 'updatedAt'>,
+  existingId?: string
+): string {
+  const db = getDb();
+  const id = existingId || makeSafeId('asgn');
+  const now = nowIso();
+  const idx = db.assignments.findIndex((a) => a.id === id);
+  const record: Assignment = {
+    id,
+    title: normalizeBoundedString(asgn.title, 1, 180, 'Assignment'),
+    instructions: normalizeBoundedString(asgn.instructions, 0, 6000, ''),
+    moduleId: asgn.moduleId,
+    weekNumber: Number(asgn.weekNumber) || 1,
+    dueDate: normalizeBoundedString(asgn.dueDate, 0, 40, ''),
+    maxMarks: Number(asgn.maxMarks) || 100,
+    tasks: Array.isArray(asgn.tasks)
+      ? asgn.tasks.map((t) => String(t).trim()).filter(Boolean).slice(0, 25)
+      : [],
+    submissionsEnabled: Boolean(asgn.submissionsEnabled),
+    assignedToAll: Boolean(asgn.assignedToAll),
+    assignedStudentUids: Array.isArray(asgn.assignedStudentUids)
+      ? asgn.assignedStudentUids.slice(0, 200)
+      : [],
+    isPublished: Boolean(asgn.isPublished),
+    createdAt: idx >= 0 ? db.assignments[idx].createdAt : now,
+    updatedAt: now,
+  };
+  if (idx >= 0) db.assignments[idx] = record;
+  else db.assignments.push(record);
+  persistDb(db);
+  return id;
+}
+
+export function deleteAssignment(assignmentId: string): void {
+  const db = getDb();
+  db.assignments = db.assignments.filter((a) => a.id !== assignmentId);
+  persistDb(db);
+}
+
+export function createAssignmentFile(file: Omit<AssignmentFile, 'id' | 'createdAt'>): string {
+  const db = getDb();
+  const id = makeSafeId('af');
+  const record: AssignmentFile = {
+    id,
+    assignmentId: file.assignmentId,
+    title: normalizeBoundedString(file.title, 1, 180, 'Attachment'),
+    fileName: normalizeBoundedString(file.fileName, 1, 200, 'file'),
+    fileType: normalizeBoundedString(file.fileType, 0, 80, ''),
+    fileUrl: sanitizeSafeUrl(file.fileUrl),
+    fileSize: Math.max(0, Number(file.fileSize) || 0),
+    isPublished: true,
+    createdAt: nowIso(),
+  };
+  db.assignmentFiles.push(record);
+  persistDb(db);
+  return id;
+}
+
+export function adminEvaluateSubmission(params: {
+  targetType: 'assignment' | 'project';
+  targetId: string;
+  submissionId: string;
+  studentUid: string;
+  marks: number;
+  maxMarks: number;
+  feedback: string;
+  decision: 'Evaluated' | 'Resubmission Required';
+  evaluatorUid: string;
+}): void {
+  const db = getDb();
+  const evalId = `eval_${params.submissionId}`;
+  const now = nowIso();
+  const maxMarks = Math.max(1, Number(params.maxMarks) || 100);
+  const marks = Math.max(0, Math.min(maxMarks, Number(params.marks) || 0));
+  const decision = params.decision === 'Resubmission Required' ? 'Resubmission Required' : 'Evaluated';
+
+  const existingIdx = db.evaluations.findIndex((e) => e.id === evalId);
+  const evalRecord: Evaluation = {
+    id: evalId,
+    targetType: params.targetType === 'project' ? 'project' : 'assignment',
+    targetId: params.targetId,
+    submissionId: params.submissionId,
+    studentUid: params.studentUid,
+    marks,
+    maxMarks,
+    feedback: normalizeBoundedString(params.feedback, 0, 3000, ''),
+    decision,
+    evaluatorUid: params.evaluatorUid,
+    evaluatedAt: existingIdx >= 0 ? db.evaluations[existingIdx].evaluatedAt : now,
+    updatedAt: now,
+  };
+  if (existingIdx >= 0) db.evaluations[existingIdx] = evalRecord;
+  else db.evaluations.push(evalRecord);
+
+  if (evalRecord.targetType === 'assignment') {
+    const subIdx = db.assignmentSubmissions.findIndex((s) => s.id === params.submissionId);
+    if (subIdx >= 0) {
+      db.assignmentSubmissions[subIdx] = {
+        ...db.assignmentSubmissions[subIdx],
+        status: decision,
+        updatedAt: now,
+      };
+    }
+    recalculateLeaderboardEntry(db, params.studentUid);
+  } else {
+    const subIdx = db.projectSubmissions.findIndex((s) => s.id === params.submissionId);
+    if (subIdx >= 0) {
+      db.projectSubmissions[subIdx] = {
+        ...db.projectSubmissions[subIdx],
+        status: decision,
+        updatedAt: now,
+      };
+    }
+  }
+
+  persistDb(db);
+}
+
+export function syncCohortLeaderboard(): LeaderboardEntry[] {
+  const db = getDb();
+  const students = db.profiles.filter((p) => p.role === 'student');
+  for (const stu of students) {
+    recalculateLeaderboardEntry(db, stu.uid);
+  }
+  persistDb(db);
+  return getBootstrapData('', true).leaderboard;
+}
+
+export function saveProject(
+  proj: Omit<Project, 'id' | 'createdAt' | 'updatedAt'>,
+  existingId?: string
+): string {
+  const db = getDb();
+  const id = existingId || makeSafeId('proj');
+  const now = nowIso();
+  const idx = db.projects.findIndex((p) => p.id === id);
+  const record: Project = {
+    id,
+    title: normalizeBoundedString(proj.title, 1, 180, 'Project'),
+    description: normalizeBoundedString(proj.description, 0, 3000, ''),
+    tools: Array.isArray(proj.tools)
+      ? proj.tools.map((t) => String(t).trim()).filter(Boolean).slice(0, 12)
+      : [],
+    deliverables: Array.isArray(proj.deliverables)
+      ? proj.deliverables.map((d) => String(d).trim()).filter(Boolean).slice(0, 20)
+      : [],
+    datasetUrl: sanitizeSafeUrl(proj.datasetUrl),
+    datasetName: normalizeBoundedString(proj.datasetName, 0, 200, ''),
+    dueDate: normalizeBoundedString(proj.dueDate, 0, 40, ''),
+    maxMarks: Number(proj.maxMarks) || 150,
+    isPublished: Boolean(proj.isPublished),
+    createdAt: idx >= 0 ? db.projects[idx].createdAt : now,
+    updatedAt: now,
+  };
+  if (idx >= 0) db.projects[idx] = record;
+  else db.projects.push(record);
+  persistDb(db);
+  return id;
+}
+
+export function deleteProject(projectId: string): void {
+  const db = getDb();
+  db.projects = db.projects.filter((p) => p.id !== projectId);
+  persistDb(db);
+}
+
+export function saveQuiz(
+  quiz: Omit<Quiz, 'id' | 'createdAt' | 'updatedAt'>,
+  existingId?: string
+): string {
+  const db = getDb();
+  const id = existingId || makeSafeId('quiz');
+  const now = nowIso();
+  const idx = db.quizzes.findIndex((q) => q.id === id);
+  const record: Quiz = {
+    id,
+    title: normalizeBoundedString(quiz.title, 1, 180, 'Assessment'),
+    description: normalizeBoundedString(quiz.description, 0, 1500, ''),
+    weekNumber: Number(quiz.weekNumber) || 1,
+    moduleId: quiz.moduleId || '',
+    durationMinutes: Number(quiz.durationMinutes) || 15,
+    passingPercentage: Number(quiz.passingPercentage) || 70,
+    isPublished: Boolean(quiz.isPublished),
+    createdAt: idx >= 0 ? db.quizzes[idx].createdAt : now,
+    updatedAt: now,
+  };
+  if (idx >= 0) db.quizzes[idx] = record;
+  else db.quizzes.push(record);
+  persistDb(db);
+  return id;
+}
+
+export function deleteQuiz(quizId: string): void {
+  const db = getDb();
+  db.quizzes = db.quizzes.filter((q) => q.id !== quizId);
+  persistDb(db);
+}
+
+export function saveQuizQuestion(
+  qq: Omit<QuizQuestion, 'id' | 'createdAt'>,
+  existingId?: string
+): string {
+  const db = getDb();
+  const id = existingId || makeSafeId('qq');
+  const idx = db.quizQuestions.findIndex((q) => q.id === id);
+  const record: QuizQuestion = {
+    id,
+    quizId: qq.quizId,
+    questionType: qq.questionType === 'true_false' ? 'true_false' : 'mcq',
+    prompt: normalizeBoundedString(qq.prompt, 1, 1500, 'Question'),
+    options: Array.isArray(qq.options)
+      ? qq.options.map((o) => String(o).trim()).filter(Boolean).slice(0, 6)
+      : [],
+    correctIndex: Number(qq.correctIndex) || 0,
+    explanation: normalizeBoundedString(qq.explanation, 0, 1500, ''),
+    points: Number(qq.points) || 10,
+    orderIndex: Number(qq.orderIndex) || 1,
+    isPublished: Boolean(qq.isPublished),
+    createdAt: idx >= 0 ? db.quizQuestions[idx].createdAt : nowIso(),
+  };
+  if (idx >= 0) db.quizQuestions[idx] = record;
+  else db.quizQuestions.push(record);
+  persistDb(db);
+  return id;
+}
+
+export function deleteQuizQuestion(questionId: string): void {
+  const db = getDb();
+  db.quizQuestions = db.quizQuestions.filter((q) => q.id !== questionId);
+  persistDb(db);
+}
+
+export function saveAnnouncement(
+  ann: Omit<Announcement, 'id' | 'createdAt' | 'updatedAt'>,
+  existingId?: string
+): string {
+  const db = getDb();
+  const id = existingId || makeSafeId('ann');
+  const now = nowIso();
+  const idx = db.announcements.findIndex((a) => a.id === id);
+  const validCategories: Announcement['category'][] = [
+    'General',
+    'Assignment',
+    'Deadline',
+    'Live Session',
+    'Instructions',
+  ];
+  const category = validCategories.includes(ann.category) ? ann.category : 'General';
+  const record: Announcement = {
+    id,
+    title: normalizeBoundedString(ann.title, 1, 180, 'Announcement'),
+    body: normalizeBoundedString(ann.body, 0, 3000, ''),
+    category,
+    isPinned: Boolean(ann.isPinned),
+    isPublished: Boolean(ann.isPublished),
+    authorUid: ann.authorUid,
+    createdAt: idx >= 0 ? db.announcements[idx].createdAt : now,
+    updatedAt: now,
+  };
+  if (idx >= 0) db.announcements[idx] = record;
+  else db.announcements.push(record);
+  persistDb(db);
+  return id;
+}
+
+export function deleteAnnouncement(announcementId: string): void {
+  const db = getDb();
+  db.announcements = db.announcements.filter((a) => a.id !== announcementId);
+  persistDb(db);
+}
+
+export function issueCertificate(params: {
+  certificateId: string;
+  studentUid: string;
+  studentName: string;
+  internshipTitle: string;
+  duration: string;
+  completionDate: string;
+  organizationName: string;
+  authorizedSignatory: string;
+  verificationUrl: string;
+  issuedByUid: string;
+}): Certificate {
+  const db = getDb();
+  const certId = params.certificateId.trim().replace(/[^a-zA-Z0-9_\-]/g, '_');
+  if (!certId) {
+    throw Object.assign(new Error('Invalid certificate ID.'), { statusCode: 400 });
+  }
+  const cert: Certificate = {
+    id: certId,
+    certificateId: certId,
+    studentUid: params.studentUid,
+    studentName: normalizeBoundedString(params.studentName, 1, 120, 'Intern Candidate'),
+    internshipTitle: normalizeBoundedString(params.internshipTitle, 1, 180, 'Data Analyst Internship'),
+    duration: normalizeBoundedString(params.duration, 1, 80, '6 Months'),
+    completionDate: normalizeBoundedString(params.completionDate, 1, 40, nowIso().slice(0, 10)),
+    organizationName: normalizeBoundedString(params.organizationName, 1, 160, 'DataCraft Analytics Academy'),
+    authorizedSignatory: normalizeBoundedString(params.authorizedSignatory, 1, 160, 'Director'),
+    verificationUrl: sanitizeSafeUrl(params.verificationUrl),
+    status: 'Issued',
+    issuedByUid: params.issuedByUid,
+    issuedAt: nowIso(),
+  };
+
+  const idx = db.certificates.findIndex((c) => c.certificateId === certId || c.id === certId);
+  if (idx >= 0) db.certificates[idx] = cert;
+  else db.certificates.push(cert);
+
+  const stuIdx = db.profiles.findIndex((p) => p.uid === params.studentUid);
+  if (stuIdx >= 0) {
+    db.profiles[stuIdx] = {
+      ...db.profiles[stuIdx],
+      internshipStatus: 'Completed',
+      updatedAt: nowIso(),
+    };
+  }
+
+  persistDb(db);
+  return cert;
+}
+
+export function updateCertificateStatus(
+  certificateId: string,
+  status: 'Issued' | 'Revoked'
+): void {
+  const db = getDb();
+  const idx = db.certificates.findIndex(
+    (c) => c.certificateId === certificateId || c.id === certificateId
+  );
+  if (idx < 0) {
+    throw Object.assign(new Error('Certificate not found.'), { statusCode: 404 });
+  }
+  db.certificates[idx] = {
+    ...db.certificates[idx],
+    status: status === 'Revoked' ? 'Revoked' : 'Issued',
+  };
+  persistDb(db);
+}
+
+export function syncCurriculumFromAdmin(adminUid: string): { seeded: boolean; message: string } {
+  const db = getDb();
+  const bundle = applySeedCurriculumToState(db, adminUid);
+  persistDb(db);
+  return {
+    seeded: true,
+    message: `Synchronized ${bundle.programs.length} programs, ${bundle.modules.length} modules, ${bundle.lessons.length} lessons, ${bundle.assignments.length} assignments, ${bundle.projects.length} real-world projects, and ${bundle.quizzes.length} assessments.`,
+  };
+}

@@ -23,8 +23,6 @@ import {
   Layers,
   GraduationCap,
   CheckSquare,
-  AlertCircle,
-  RefreshCw,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 
@@ -88,14 +86,9 @@ export function PortalLayout({
   const {
     profile,
     isAdmin,
-    emailVerified,
     logout,
-    resendVerificationEmail,
-    refreshVerificationStatus,
   } = useAuth();
   const [mobileOpen, setMobileOpen] = useState(false);
-  const [verifyingCheck, setVerifyingCheck] = useState(false);
-  const [verifyNotice, setVerifyNotice] = useState('');
 
   const activeLabel = navItems.find((item) => item.id === activeTab)?.label || 'Home';
   const previousLabel =
@@ -118,27 +111,6 @@ export function PortalLayout({
     },
     []
   );
-
-  const handleResend = async () => {
-    try {
-      await resendVerificationEmail();
-      setVerifyNotice('Verification email sent. Check your inbox and click the link.');
-    } catch {
-      setVerifyNotice('Unable to send verification email right now.');
-    }
-  };
-
-  const handleRefreshVerified = async () => {
-    setVerifyingCheck(true);
-    try {
-      const ok = await refreshVerificationStatus();
-      setVerifyNotice(
-        ok ? 'Email verified successfully.' : 'Email not verified yet. Please check your inbox.'
-      );
-    } finally {
-      setVerifyingCheck(false);
-    }
-  };
 
   const NAV_ACCENTS: Record<
     string,
@@ -369,36 +341,6 @@ export function PortalLayout({
             </button>
           </div>
         </header>
-
-        {!emailVerified && (
-          <div className="bg-amber-50 border-b border-amber-200 px-4 sm:px-8 py-3 flex flex-wrap items-center justify-between gap-3 no-print">
-            <div className="flex items-center gap-2.5 text-xs sm:text-sm text-amber-900">
-              <AlertCircle className="w-4 h-4 text-amber-700 shrink-0" />
-              <span>
-                Please verify your email address to enable assignment submissions, quiz scoring,
-                and lesson progress tracking. {verifyNotice && <strong>{verifyNotice}</strong>}
-              </span>
-            </div>
-            <div className="flex items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={handleResend}
-                className="px-3 py-1.5 text-xs font-medium text-amber-900 bg-white border border-amber-300 hover:bg-amber-100 rounded-md transition-colors"
-              >
-                Resend Email
-              </button>
-              <button
-                type="button"
-                disabled={verifyingCheck}
-                onClick={handleRefreshVerified}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-amber-700 hover:bg-amber-800 rounded-md transition-colors"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${verifyingCheck ? 'animate-spin' : ''}`} />
-                I&apos;ve Verified
-              </button>
-            </div>
-          </div>
-        )}
 
         <main className="flex-1 p-4 sm:p-8 max-w-[1320px] w-full mx-auto">
           {children}

@@ -22,7 +22,7 @@ export function TopStudentsLeaderboard({
 }: TopStudentsLeaderboardProps) {
   const [showAllTop, setShowAllTop] = useState(false);
 
-  // Merge/ensure current student appears cleanly even before first Firestore sync settles
+  // Merge/ensure current student appears cleanly even before first leaderboard sync settles
   const normalizedEntries: LeaderboardEntry[] = entries.some(
     (e) => e.studentUid === currentStudentUid
   )

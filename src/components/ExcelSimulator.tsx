@@ -239,10 +239,16 @@ function executeFormulaScript(
     }
 
     // Match cell assignment: e.g. "D6 = =SUM(D2:D5)" or "Sales!D6 = =SUM(D2:D5)"
-    const assignMatch = trimmed.match(/^([A-Za-z0-9_'\s!]+?\$?[A-Za-z]{1,3}\$?\d+)\s*=\s*(.+)$/);
+    const assignMatch = trimmed.match(/^((?:[A-Za-z0-9_'\-\s]+!)?\$?[A-Za-z]{1,3}\$?\d+)\s*=\s*(.+)$/);
     if (assignMatch && !trimmed.startsWith('=')) {
       const addrParsed = parseCellAddress(assignMatch[1].trim());
-      const rhs = assignMatch[2].trim();
+      let rhs = assignMatch[2].trim();
+      if (
+        !rhs.startsWith('=') &&
+        (/^[A-Za-z][A-Za-z0-9_.]*\s*\(/.test(rhs) || /^\$?[A-Za-z]{1,3}\$?\d+\s*[+\-*/^]/.test(rhs))
+      ) {
+        rhs = `=${rhs}`;
+      }
       if (addrParsed) {
         const targetSheet =
           addrParsed.sheet && working.sheets[addrParsed.sheet]

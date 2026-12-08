@@ -239,13 +239,17 @@ function executeFormulaScript(
     }
 
     // Match cell assignment: e.g. "D6 = =SUM(D2:D5)" or "Sales!D6 = =SUM(D2:D5)"
-    const assignMatch = trimmed.match(/^((?:[A-Za-z0-9_'\-\s]+!)?\$?[A-Za-z]{1,3}\$?\d+)\s*=\s*(.+)$/);
-    if (assignMatch && !trimmed.startsWith('=')) {
+    const cleanedLine = trimmed.replace(/\u00A0/g, ' ');
+    const assignMatch = cleanedLine.match(/^((?:[A-Za-z0-9_'\-\s]+!)?\$?[A-Za-z]{1,3}\$?\d+)\s*=\s*(.+)$/);
+    if (assignMatch && !cleanedLine.startsWith('=')) {
       const addrParsed = parseCellAddress(assignMatch[1].trim());
       let rhs = assignMatch[2].trim();
       if (
         !rhs.startsWith('=') &&
-        (/^[A-Za-z][A-Za-z0-9_.]*\s*\(/.test(rhs) || /^\$?[A-Za-z]{1,3}\$?\d+\s*[+\-*/^]/.test(rhs))
+        (/^[A-Za-z][A-Za-z0-9_.]*\s*\(/.test(rhs) ||
+          /^\$?[A-Za-z]{1,3}\$?\d+\s*([+\-*/^&]|<=|>=|<>|=|<|>)/.test(rhs) ||
+          /^\(.*\)/.test(rhs) ||
+          /^-?\d+(\.\d+)?\s*[+\-*/^]/.test(rhs))
       ) {
         rhs = `=${rhs}`;
       }
@@ -284,7 +288,7 @@ function executeFormulaScript(
     }
 
     // Standalone formula or expression (auto-prepend '=' if missing)
-    const formulaStr = trimmed.startsWith('=') ? trimmed : `=${trimmed}`;
+    const formulaStr = cleanedLine.startsWith('=') ? cleanedLine : `=${cleanedLine}`;
     const evalRes = evaluateSingleFormula(formulaStr, working.activeSheet, working);
     results.push({
       lineNumber: idx + 1,
@@ -1089,6 +1093,12 @@ export function ExcelSimulator({
                 rows={5}
                 value={runnerScript}
                 onChange={(e) => setRunnerScript(e.target.value)}
+                onKeyDown={(e) => {
+                  if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+                    e.preventDefault();
+                    handleRunCodeWindow(false);
+                  }
+                }}
                 spellCheck={false}
                 placeholder={`Example:\n=SUM(D2:D5)\nD6 = =SUMIF(B2:B5, "West", D2:D5)`}
                 className="w-full p-4 bg-slate-950 text-emerald-300 font-mono text-xs leading-relaxed focus:outline-none resize-y"

@@ -674,7 +674,10 @@ export function StudentExcelCourseView({
     [projects]
   );
 
-  const simConfig = getModuleSimulatorConfig(activeModule?.id || 'excel_mod_01');
+  const simConfig = useMemo(
+    () => getModuleSimulatorConfig(activeModule?.id || 'excel_mod_01'),
+    [activeModule?.id]
+  );
 
   const handleToggleLesson = async (les: Lesson) => {
     setErrorMsg('');

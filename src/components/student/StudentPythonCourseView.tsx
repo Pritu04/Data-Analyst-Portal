@@ -52,6 +52,10 @@ import {
   getQuizIdForPythonModule,
 } from '../../lib/pythonCourseData';
 import { downloadPortalFile, uploadPortalFile } from '../../lib/fileUpload';
+import {
+  SAMPLE_ORDERS,
+  executePythonCode,
+} from '../../lib/pythonSandboxEngine';
 import { LessonMarkdownRenderer } from '../ui/LessonMarkdownRenderer';
 import { EmptyState, StatusTag } from '../ui/PortalPrimitives';
 import { ModuleStepBar } from './ModuleStepBar';
@@ -95,53 +99,6 @@ interface StudentPythonCourseViewProps {
 
 type LessonTab = 'tutorial' | 'lab' | 'quiz' | 'assignment';
 type SectionFilter = 'All' | PythonSectionKey;
-
-interface OrderRow {
-  order_id: string;
-  order_date: string;
-  region: string;
-  category: string;
-  product: string;
-  units: number;
-  unit_price: number;
-  discount: number;
-  net_revenue: number;
-  customer_tier: string;
-}
-
-const SAMPLE_ORDERS: OrderRow[] = [
-  { order_id: 'PY-1001', order_date: '2026-01-06', region: 'North', category: 'Electronics', product: 'Wireless Mouse', units: 4, unit_price: 35, discount: 0.05, net_revenue: 133.0, customer_tier: 'Pro' },
-  { order_id: 'PY-1002', order_date: '2026-01-11', region: 'South', category: 'Software', product: 'Analytics Pro License', units: 2, unit_price: 240, discount: 0.1, net_revenue: 432.0, customer_tier: 'Enterprise' },
-  { order_id: 'PY-1003', order_date: '2026-01-18', region: 'West', category: 'Accessories', product: 'USB-C Hub', units: 6, unit_price: 48, discount: 0, net_revenue: 288.0, customer_tier: 'Standard' },
-  { order_id: 'PY-1004', order_date: '2026-02-04', region: 'East', category: 'Electronics', product: 'Mechanical Keyboard', units: 3, unit_price: 115, discount: 0.05, net_revenue: 327.75, customer_tier: 'Pro' },
-  { order_id: 'PY-1005', order_date: '2026-02-12', region: 'North', category: 'Software', product: 'Cloud Connector', units: 5, unit_price: 160, discount: 0.1, net_revenue: 720.0, customer_tier: 'Enterprise' },
-  { order_id: 'PY-1006', order_date: '2026-02-20', region: 'South', category: 'Electronics', product: '27-inch Monitor', units: 2, unit_price: 310, discount: 0.05, net_revenue: 589.0, customer_tier: 'Enterprise' },
-  { order_id: 'PY-1007', order_date: '2026-03-03', region: 'West', category: 'Accessories', product: 'Laptop Stand', units: 8, unit_price: 42, discount: 0, net_revenue: 336.0, customer_tier: 'Standard' },
-  { order_id: 'PY-1008', order_date: '2026-03-15', region: 'East', category: 'Software', product: 'Analytics Pro License', units: 3, unit_price: 240, discount: 0.1, net_revenue: 648.0, customer_tier: 'Enterprise' },
-  { order_id: 'PY-1009', order_date: '2026-03-24', region: 'North', category: 'Electronics', product: 'Noise-Cancel Headset', units: 5, unit_price: 190, discount: 0.05, net_revenue: 902.5, customer_tier: 'Pro' },
-  { order_id: 'PY-1010', order_date: '2026-04-02', region: 'South', category: 'Accessories', product: 'Webcam HD', units: 7, unit_price: 68, discount: 0, net_revenue: 476.0, customer_tier: 'Standard' },
-];
-
-interface DirtyChurnRow {
-  customer_id: string;
-  age: number | null;
-  monthly_spend: number | null;
-  tenure_months: number | null;
-  city: string;
-  churned: string;
-}
-
-const DIRTY_CHURN_ROWS: DirtyChurnRow[] = [
-  { customer_id: 'C001', age: 29, monthly_spend: 145.5, tenure_months: 14, city: 'Mumbai', churned: 'No' },
-  { customer_id: 'C002', age: null, monthly_spend: 210.0, tenure_months: 22, city: 'Delhi', churned: 'No' },
-  { customer_id: 'C002', age: null, monthly_spend: 210.0, tenure_months: 22, city: 'Delhi', churned: 'No' },
-  { customer_id: 'C003', age: 41, monthly_spend: 99999.0, tenure_months: 36, city: 'Bengaluru', churned: 'Yes' },
-  { customer_id: 'C004', age: 34, monthly_spend: 88.2, tenure_months: null, city: 'Pune', churned: 'No' },
-  { customer_id: 'C005', age: 26, monthly_spend: 112.0, tenure_months: 8, city: 'Hyderabad', churned: 'No' },
-  { customer_id: 'C006', age: 52, monthly_spend: 310.4, tenure_months: 48, city: 'Chennai', churned: 'Yes' },
-  { customer_id: 'C007', age: 31, monthly_spend: null, tenure_months: 11, city: 'Mumbai', churned: 'No' },
-  { customer_id: 'C008', age: 29, monthly_spend: 145.5, tenure_months: 14, city: 'Mumbai', churned: 'No' },
-];
 
 interface PythonLabPreset {
   id: string;
@@ -297,263 +254,6 @@ churn_clean.groupby("city").agg(customers=("customer_id", "count"), avg_spend=("
   ],
 };
 
-function median(nums: number[]): number {
-  if (nums.length === 0) return 0;
-  const sorted = [...nums].sort((a, b) => a - b);
-  const mid = Math.floor(sorted.length / 2);
-  return sorted.length % 2 === 0 ? (sorted[mid - 1] + sorted[mid]) / 2 : sorted[mid];
-}
-
-function percentile(nums: number[], p: number): number {
-  if (nums.length === 0) return 0;
-  const sorted = [...nums].sort((a, b) => a - b);
-  const idx = (p / 100) * (sorted.length - 1);
-  const lo = Math.floor(idx);
-  const hi = Math.ceil(idx);
-  if (lo === hi) return sorted[lo];
-  return sorted[lo] + (sorted[hi] - sorted[lo]) * (idx - lo);
-}
-
-function pearsonCorr(xs: number[], ys: number[]): number {
-  const n = Math.min(xs.length, ys.length);
-  if (n < 2) return 0;
-  const meanX = xs.reduce((a, b) => a + b, 0) / n;
-  const meanY = ys.reduce((a, b) => a + b, 0) / n;
-  let num = 0;
-  let denX = 0;
-  let denY = 0;
-  for (let i = 0; i < n; i++) {
-    const dx = xs[i] - meanX;
-    const dy = ys[i] - meanY;
-    num += dx * dy;
-    denX += dx * dx;
-    denY += dy * dy;
-  }
-  const den = Math.sqrt(denX * denY);
-  return den === 0 ? 0 : Number((num / den).toFixed(2));
-}
-
-function runPythonLabSimulation(code: string): {
-  logs: string[];
-  tableHeaders?: string[];
-  tableRows?: (string | number)[][];
-  status: 'ok' | 'error';
-} {
-  const trimmed = code.trim();
-  if (!trimmed) {
-    return { status: 'error', logs: ['SyntaxError: Code cell is empty.'] };
-  }
-
-  const logs: string[] = [];
-  let tableHeaders: string[] | undefined;
-  let tableRows: (string | number)[][] | undefined;
-
-  const revenues = SAMPLE_ORDERS.map((r) => r.net_revenue);
-  const meanRev = revenues.reduce((a, b) => a + b, 0) / revenues.length;
-  const medRev = median(revenues);
-  const variance =
-    revenues.reduce((acc, v) => acc + Math.pow(v - meanRev, 2), 0) / revenues.length;
-  const stdRev = Math.sqrt(variance);
-  const q75Rev = percentile(revenues, 75);
-
-  // Deduplicated clean churn rows
-  const seenIds = new Set<string>();
-  const dedupedChurn = DIRTY_CHURN_ROWS.filter((r) => {
-    if (seenIds.has(r.customer_id)) return false;
-    seenIds.add(r.customer_id);
-    return true;
-  });
-  const validAges = dedupedChurn.map((r) => r.age).filter((a): a is number => a !== null);
-  const medAge = median(validAges);
-  const validSpends = dedupedChurn
-    .map((r) => r.monthly_spend)
-    .filter((s): s is number => s !== null && s < 1000);
-  const medSpend = median(validSpends);
-  const validTenures = dedupedChurn
-    .map((r) => r.tenure_months)
-    .filter((t): t is number => t !== null);
-  const medTenure = median(validTenures);
-
-  const cleanedChurn = dedupedChurn.map((r) => ({
-    ...r,
-    age: r.age ?? medAge,
-    monthly_spend: Math.min(400, r.monthly_spend ?? medSpend),
-    tenure_months: r.tenure_months ?? medTenure,
-  }));
-
-  if (trimmed.includes('enterprise_total') && trimmed.includes('for rev in revenues')) {
-    const ent = revenues.filter((r) => r >= 500);
-    const entSum = ent.reduce((a, b) => a + b, 0);
-    logs.push(`Enterprise Orders: ${ent.length}`);
-    logs.push(`Enterprise Revenue: $${entSum.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
-  } else if (trimmed.includes('int(raw_units)') || trimmed.includes('float(raw_price)')) {
-    logs.push('Computed Net Revenue: $902.50');
-  } else if (trimmed.includes('high_orders =')) {
-    const high = revenues.filter((r) => r >= 500);
-    logs.push(`High-Value Count (>= $500): ${high.length}`);
-    logs.push(`High-Value Values: [${high.join(', ')}]`);
-  }
-
-  if (trimmed.includes('np.mean') || trimmed.includes('np.median') || trimmed.includes('np.percentile')) {
-    logs.push(`Mean: $${meanRev.toFixed(2)}`);
-    logs.push(`Median: $${medRev.toFixed(2)}`);
-    logs.push(`Std Dev: $${stdRev.toFixed(2)}`);
-    logs.push(`75th Percentile (Q3): $${q75Rev.toFixed(2)}`);
-  }
-
-  if (trimmed.includes('np.where')) {
-    const tiers = SAMPLE_ORDERS.map((o) => (o.net_revenue >= 500 ? 'Enterprise' : 'Standard'));
-    const entCount = tiers.filter((t) => t === 'Enterprise').length;
-    logs.push(`Tier Breakdown: array([${tiers.map((t) => `'${t}'`).join(', ')}])`);
-    logs.push(`Summary: ${entCount} Enterprise, ${tiers.length - entCount} Standard`);
-  }
-
-  if (trimmed.includes('df.info()')) {
-    logs.push('<class \'pandas.core.frame.DataFrame\'>');
-    logs.push(`RangeIndex: ${SAMPLE_ORDERS.length} entries, 0 to ${SAMPLE_ORDERS.length - 1}`);
-    logs.push('Columns (10): order_id (object), order_date (datetime64), region (object), category (object), product (object), units (int64), unit_price (float64), discount (float64), net_revenue (float64), customer_tier (object)');
-    logs.push('Non-null count: 10/10 across all columns · Memory usage: 960 bytes');
-  }
-
-  if (trimmed.includes('df.describe()')) {
-    tableHeaders = ['Metric', 'units', 'unit_price', 'discount', 'net_revenue'];
-    const units = SAMPLE_ORDERS.map((r) => r.units);
-    const prices = SAMPLE_ORDERS.map((r) => r.unit_price);
-    tableRows = [
-      ['count', 10, 10, 10, 10],
-      ['mean', (units.reduce((a, b) => a + b, 0) / 10).toFixed(1), (prices.reduce((a, b) => a + b, 0) / 10).toFixed(2), '0.05', meanRev.toFixed(2)],
-      ['min', Math.min(...units), Math.min(...prices).toFixed(2), '0.00', Math.min(...revenues).toFixed(2)],
-      ['50%', median(units).toFixed(1), median(prices).toFixed(2), '0.05', medRev.toFixed(2)],
-      ['max', Math.max(...units), Math.max(...prices).toFixed(2), '0.10', Math.max(...revenues).toFixed(2)],
-    ];
-  }
-
-  if (trimmed.includes('df.loc[') && trimmed.includes('North')) {
-    const north = SAMPLE_ORDERS.filter((r) => r.region === 'North');
-    tableHeaders = ['order_id', 'product', 'net_revenue'];
-    tableRows = north.map((r) => [r.order_id, r.product, `$${r.net_revenue.toFixed(2)}`]);
-    logs.push(`Returned ${north.length} North region rows via .loc[]`);
-  }
-
-  if (trimmed.includes('churn_df.isna().sum()') || trimmed.includes('duplicated')) {
-    const nullAge = DIRTY_CHURN_ROWS.filter((r) => r.age === null).length;
-    const nullSpend = DIRTY_CHURN_ROWS.filter((r) => r.monthly_spend === null).length;
-    const nullTenure = DIRTY_CHURN_ROWS.filter((r) => r.tenure_months === null).length;
-    const dupCount = DIRTY_CHURN_ROWS.length - dedupedChurn.length;
-    logs.push(`Null Audit -> age: ${nullAge}, monthly_spend: ${nullSpend}, tenure_months: ${nullTenure}`);
-    logs.push(`Duplicate customer_id rows detected: ${dupCount}`);
-    tableHeaders = ['Column', 'Missing Count', 'Data Issue'];
-    tableRows = [
-      ['customer_id', 0, `${dupCount} duplicate row (C002)`],
-      ['age', nullAge, 'Impute with median (31.0)'],
-      ['monthly_spend', nullSpend, 'Outlier 99999.0 in C003 -> clip via IQR'],
-      ['tenure_months', nullTenure, 'Impute with median (14.0)'],
-    ];
-  }
-
-  if (trimmed.includes('clean_df = churn_df.drop_duplicates')) {
-    logs.push(`Deduplicated ${DIRTY_CHURN_ROWS.length} -> ${cleanedChurn.length} unique customers.`);
-    logs.push('Clipped extreme outlier (99999.0 -> 400.0) & imputed missing medians. Remaining nulls: 0.');
-    tableHeaders = ['customer_id', 'age', 'monthly_spend', 'tenure_months', 'city', 'churned'];
-    tableRows = cleanedChurn.map((r) => [
-      r.customer_id,
-      r.age,
-      `$${r.monthly_spend.toFixed(2)}`,
-      r.tenure_months,
-      r.city,
-      r.churned,
-    ]);
-  }
-
-  if (trimmed.includes('df.groupby("region")')) {
-    const map = new Map<string, { orders: number; units: number; rev: number }>();
-    for (const r of SAMPLE_ORDERS) {
-      const prev = map.get(r.region) || { orders: 0, units: 0, rev: 0 };
-      prev.orders += 1;
-      prev.units += r.units;
-      prev.rev += r.net_revenue;
-      map.set(r.region, prev);
-    }
-    const sorted = Array.from(map.entries()).sort((a, b) => b[1].rev - a[1].rev);
-    tableHeaders = ['region', 'orders', 'units', 'total_revenue'];
-    tableRows = sorted.map(([reg, v]) => [reg, v.orders, v.units, `$${v.rev.toFixed(2)}`]);
-    logs.push('Grouped orders by region and computed aggregate KPIs.');
-  }
-
-  if (trimmed.includes('df.groupby("category")')) {
-    const map = new Map<string, { orders: number; rev: number }>();
-    for (const r of SAMPLE_ORDERS) {
-      const prev = map.get(r.category) || { orders: 0, rev: 0 };
-      prev.orders += 1;
-      prev.rev += r.net_revenue;
-      map.set(r.category, prev);
-    }
-    const sorted = Array.from(map.entries()).sort((a, b) => b[1].rev - a[1].rev);
-    tableHeaders = ['category', 'orders', 'total_revenue', 'avg_order'];
-    tableRows = sorted.map(([cat, v]) => [
-      cat,
-      v.orders,
-      `$${v.rev.toFixed(2)}`,
-      `$${(v.rev / v.orders).toFixed(2)}`,
-    ]);
-    logs.push('Aggregated revenue and average ticket size by category.');
-  }
-
-  if (trimmed.includes('.corr()')) {
-    const units = SAMPLE_ORDERS.map((r) => r.units);
-    const prices = SAMPLE_ORDERS.map((r) => r.unit_price);
-    const revs = SAMPLE_ORDERS.map((r) => r.net_revenue);
-    tableHeaders = ['Feature', 'units', 'unit_price', 'net_revenue'];
-    tableRows = [
-      ['units', '1.00', pearsonCorr(units, prices), pearsonCorr(units, revs)],
-      ['unit_price', pearsonCorr(prices, units), '1.00', pearsonCorr(prices, revs)],
-      ['net_revenue', pearsonCorr(revs, units), pearsonCorr(revs, prices), '1.00'],
-    ];
-    logs.push('Computed Pearson correlation matrix across numeric order columns.');
-  }
-
-  if (trimmed.includes('assert df["order_id"].is_unique')) {
-    logs.push('PASS: assert df["order_id"].is_unique (10/10 unique)');
-    logs.push('PASS: assert (df["net_revenue"] >= 0).all()');
-    const cityMap = new Map<string, { count: number; spend: number }>();
-    for (const r of cleanedChurn) {
-      const prev = cityMap.get(r.city) || { count: 0, spend: 0 };
-      prev.count += 1;
-      prev.spend += r.monthly_spend;
-      cityMap.set(r.city, prev);
-    }
-    tableHeaders = ['city', 'customers', 'avg_spend'];
-    tableRows = Array.from(cityMap.entries()).map(([city, v]) => [
-      city,
-      v.count,
-      `$${(v.spend / v.count).toFixed(2)}`,
-    ]);
-  }
-
-  if (logs.length === 0 && !tableRows) {
-    // Support custom print("...") or df.head() expressions
-    const printMatches = [...trimmed.matchAll(/print\((?:f)?["']([^"']+)["']\)/g)];
-    if (printMatches.length > 0) {
-      printMatches.forEach((m) => logs.push(m[1]));
-    } else if (trimmed.includes('df.head')) {
-      tableHeaders = ['order_id', 'region', 'category', 'product', 'units', 'net_revenue'];
-      tableRows = SAMPLE_ORDERS.slice(0, 5).map((r) => [
-        r.order_id,
-        r.region,
-        r.category,
-        r.product,
-        r.units,
-        `$${r.net_revenue.toFixed(2)}`,
-      ]);
-      logs.push('Displayed top 5 rows of python_ecommerce_orders.csv');
-    } else {
-      logs.push('Cell executed successfully (0 errors). Try df.info(), df.describe(), df.groupby("region"), or select a preset above.');
-    }
-  }
-
-  return { status: 'ok', logs, tableHeaders, tableRows };
-}
-
 export function StudentPythonCourseView({
   modules: allModules,
   lessons: allLessons,
@@ -594,7 +294,7 @@ export function StudentPythonCourseView({
   // Python Interactive Lab State
   const [codeValue, setCodeValue] = useState(PYTHON_LAB_PRESETS.py_mod_01[0].code);
   const [labOutput, setLabOutput] = useState(() =>
-    runPythonLabSimulation(PYTHON_LAB_PRESETS.py_mod_01[0].code)
+    executePythonCode(PYTHON_LAB_PRESETS.py_mod_01[0].code)
   );
 
   // Quiz state
@@ -762,7 +462,7 @@ export function StudentPythonCourseView({
     const firstPreset = presets[0];
     if (firstPreset) {
       setCodeValue(firstPreset.code);
-      setLabOutput(runPythonLabSimulation(firstPreset.code));
+      setLabOutput(executePythonCode(firstPreset.code));
     }
   }, [activeModule?.id, presets]);
 
@@ -1302,7 +1002,7 @@ export function StudentPythonCourseView({
                           type="button"
                           onClick={() => {
                             setCodeValue(preset.code);
-                            setLabOutput(runPythonLabSimulation(preset.code));
+                            setLabOutput(executePythonCode(preset.code));
                           }}
                           className="px-2.5 py-1.5 text-xs font-medium bg-blue-50 text-blue-800 hover:bg-blue-100 border border-blue-200 rounded-md transition-colors"
                         >
@@ -1315,7 +1015,7 @@ export function StudentPythonCourseView({
                   <div className="rounded-xl border border-slate-800 bg-slate-950 overflow-hidden">
                     <div className="flex items-center justify-between px-4 py-2 bg-slate-900 border-b border-slate-800">
                       <span className="text-[11px] font-mono text-slate-300">
-                        In [1]: Python 3.12 · NumPy &amp; Pandas Notebook Cell
+                        In [1]: Python 3.12 · NumPy &amp; Pandas Notebook Cell (Ctrl/Shift+Enter to run)
                       </span>
                       <div className="flex items-center gap-2">
                         <button
@@ -1323,7 +1023,7 @@ export function StudentPythonCourseView({
                           onClick={() => {
                             const resetCode = presets[0]?.code || '';
                             setCodeValue(resetCode);
-                            setLabOutput(runPythonLabSimulation(resetCode));
+                            setLabOutput(executePythonCode(resetCode));
                           }}
                           className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium text-slate-300 hover:text-white rounded"
                         >
@@ -1332,7 +1032,7 @@ export function StudentPythonCourseView({
                         </button>
                         <button
                           type="button"
-                          onClick={() => setLabOutput(runPythonLabSimulation(codeValue))}
+                          onClick={() => setLabOutput(executePythonCode(codeValue))}
                           className="inline-flex items-center gap-1.5 px-3 py-1 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-500 rounded-md transition-colors"
                         >
                           <Play className="w-3 h-3" />
@@ -1344,21 +1044,53 @@ export function StudentPythonCourseView({
                       rows={9}
                       value={codeValue}
                       onChange={(e) => setCodeValue(e.target.value)}
+                      onKeyDown={(e) => {
+                        if ((e.ctrlKey || e.metaKey || e.shiftKey) && e.key === 'Enter') {
+                          e.preventDefault();
+                          setLabOutput(executePythonCode(codeValue));
+                        }
+                      }}
                       spellCheck={false}
                       className="w-full p-4 bg-slate-950 text-emerald-300 font-mono text-xs leading-relaxed focus:outline-none resize-y"
                     />
                   </div>
 
                   {/* Output Console */}
-                  <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-3">
-                    <div className="text-[11px] font-mono font-semibold text-slate-500">
-                      Out [1]: Console &amp; DataFrame Output
+                  <div
+                    className={`rounded-xl border p-4 space-y-3 ${
+                      labOutput.status === 'error'
+                        ? 'border-rose-200 bg-rose-50/70'
+                        : 'border-slate-200 bg-slate-50'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2 text-[11px] font-mono font-semibold">
+                      <span
+                        className={
+                          labOutput.status === 'error' ? 'text-rose-700' : 'text-slate-500'
+                        }
+                      >
+                        Out [1]:{' '}
+                        {labOutput.status === 'error'
+                          ? 'Execution Error'
+                          : 'Console & DataFrame Output'}
+                      </span>
+                      <span className="text-slate-400 tabular-nums">
+                        {labOutput.executionMs} ms
+                      </span>
                     </div>
 
                     {labOutput.logs.length > 0 && (
-                      <div className="bg-white border border-slate-200 rounded-lg p-3 font-mono text-xs text-slate-800 space-y-1">
+                      <div
+                        className={`rounded-lg p-3 font-mono text-xs space-y-1 border ${
+                          labOutput.status === 'error'
+                            ? 'bg-white border-rose-200 text-rose-800'
+                            : 'bg-white border-slate-200 text-slate-800'
+                        }`}
+                      >
                         {labOutput.logs.map((line, i) => (
-                          <div key={i}>{line}</div>
+                          <div key={i} className="whitespace-pre-wrap break-words">
+                            {line}
+                          </div>
                         ))}
                       </div>
                     )}

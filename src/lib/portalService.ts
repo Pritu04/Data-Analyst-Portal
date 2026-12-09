@@ -9,6 +9,7 @@ import {
   InternshipProgram,
   LeaderboardEntry,
   Lesson,
+  LessonNote,
   LessonProgress,
   LessonResource,
   Project,
@@ -26,6 +27,7 @@ export interface PortalBootstrapPayload {
   lessons: Lesson[];
   resources: LessonResource[];
   lessonProgress: LessonProgress[];
+  lessonNotes: LessonNote[];
   assignments: Assignment[];
   assignmentFiles: AssignmentFile[];
   assignmentSubmissions: AssignmentSubmission[];
@@ -163,6 +165,24 @@ export async function toggleLessonCompletion(
   await apiFetch('/api/lesson-progress/toggle', {
     method: 'POST',
     body: JSON.stringify({ lessonId, moduleId, completed }),
+  });
+}
+
+export async function saveLessonNote(params: {
+  lessonId: string;
+  moduleId: string;
+  title?: string;
+  contentHtml: string;
+}): Promise<{ lessonNote: LessonNote | null; deleted: boolean }> {
+  return apiFetch<{ lessonNote: LessonNote | null; deleted: boolean }>('/api/lesson-notes', {
+    method: 'POST',
+    body: JSON.stringify(params),
+  });
+}
+
+export async function deleteLessonNote(lessonId: string): Promise<void> {
+  await apiFetch(`/api/lesson-notes/${encodeURIComponent(lessonId)}`, {
+    method: 'DELETE',
   });
 }
 

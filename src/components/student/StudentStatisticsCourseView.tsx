@@ -42,6 +42,7 @@ import {
   AssignmentSubmission,
   Evaluation,
   Lesson,
+  LessonNote,
   LessonProgress,
   LessonResource,
   Project,
@@ -60,6 +61,7 @@ import {
 import { downloadPortalFile, uploadPortalFile } from '../../lib/fileUpload';
 import { LessonMarkdownRenderer } from '../ui/LessonMarkdownRenderer';
 import { EmptyState, StatusTag } from '../ui/PortalPrimitives';
+import { LessonNotesPanel } from './LessonNotesPanel';
 import { ModuleStepBar } from './ModuleStepBar';
 
 interface StudentStatisticsCourseViewProps {
@@ -67,6 +69,7 @@ interface StudentStatisticsCourseViewProps {
   lessons: Lesson[];
   resources: LessonResource[];
   lessonProgress: LessonProgress[];
+  lessonNotes: LessonNote[];
   quizzes: Quiz[];
   quizQuestions: QuizQuestion[];
   quizAttempts: QuizAttempt[];
@@ -95,6 +98,13 @@ interface StudentStatisticsCourseViewProps {
     fileSize: number;
     notes: string;
   }) => Promise<void>;
+  onSaveLessonNote: (params: {
+    lessonId: string;
+    moduleId: string;
+    title: string;
+    contentHtml: string;
+  }) => Promise<LessonNote | null>;
+  onDeleteLessonNote: (lessonId: string) => Promise<void>;
   onOpenProjects: () => void;
   onBackToDashboard?: () => void;
 }
@@ -179,6 +189,7 @@ export function StudentStatisticsCourseView({
   lessons,
   resources,
   lessonProgress,
+  lessonNotes,
   quizzes,
   quizQuestions,
   quizAttempts,
@@ -190,6 +201,8 @@ export function StudentStatisticsCourseView({
   onToggleLesson,
   onSubmitAttempt,
   onSubmitAssignment,
+  onSaveLessonNote,
+  onDeleteLessonNote,
   onOpenProjects,
   onBackToDashboard,
 }: StudentStatisticsCourseViewProps) {
@@ -1121,6 +1134,16 @@ export function StudentStatisticsCourseView({
                   <section className="bg-white border border-slate-200 rounded-xl p-6 sm:p-8">
                     <LessonMarkdownRenderer content={activeLesson.content} />
                   </section>
+                )}
+
+                {activeLesson && (
+                  <LessonNotesPanel
+                    lesson={activeLesson}
+                    moduleId={activeModule.id}
+                    note={lessonNotes.find((n) => n.lessonId === activeLesson.id)}
+                    onSaveNote={onSaveLessonNote}
+                    onDeleteNote={onDeleteLessonNote}
+                  />
                 )}
 
                 {moduleResources.length > 0 && (

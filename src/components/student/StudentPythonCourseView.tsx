@@ -36,6 +36,7 @@ import {
   AssignmentSubmission,
   Evaluation,
   Lesson,
+  LessonNote,
   LessonProgress,
   LessonResource,
   Project,
@@ -58,6 +59,7 @@ import {
 } from '../../lib/pythonSandboxEngine';
 import { LessonMarkdownRenderer } from '../ui/LessonMarkdownRenderer';
 import { EmptyState, StatusTag } from '../ui/PortalPrimitives';
+import { LessonNotesPanel } from './LessonNotesPanel';
 import { ModuleStepBar } from './ModuleStepBar';
 
 interface StudentPythonCourseViewProps {
@@ -65,6 +67,7 @@ interface StudentPythonCourseViewProps {
   lessons: Lesson[];
   resources: LessonResource[];
   lessonProgress: LessonProgress[];
+  lessonNotes: LessonNote[];
   quizzes: Quiz[];
   quizQuestions: QuizQuestion[];
   quizAttempts: QuizAttempt[];
@@ -93,6 +96,13 @@ interface StudentPythonCourseViewProps {
     fileSize: number;
     notes: string;
   }) => Promise<void>;
+  onSaveLessonNote: (params: {
+    lessonId: string;
+    moduleId: string;
+    title: string;
+    contentHtml: string;
+  }) => Promise<LessonNote | null>;
+  onDeleteLessonNote: (lessonId: string) => Promise<void>;
   onOpenProjects: () => void;
   onBackToDashboard?: () => void;
 }
@@ -259,6 +269,7 @@ export function StudentPythonCourseView({
   lessons: allLessons,
   resources: allResources,
   lessonProgress,
+  lessonNotes,
   quizzes,
   quizQuestions,
   quizAttempts,
@@ -270,6 +281,8 @@ export function StudentPythonCourseView({
   onToggleLesson,
   onSubmitAttempt,
   onSubmitAssignment,
+  onSaveLessonNote,
+  onDeleteLessonNote,
   onOpenProjects,
   onBackToDashboard,
 }: StudentPythonCourseViewProps) {
@@ -975,6 +988,16 @@ export function StudentPythonCourseView({
                         </div>
                       )}
                     </div>
+                  )}
+
+                  {activeLesson && (
+                    <LessonNotesPanel
+                      lesson={activeLesson}
+                      moduleId={activeModule.id}
+                      note={lessonNotes.find((n) => n.lessonId === activeLesson.id)}
+                      onSaveNote={onSaveLessonNote}
+                      onDeleteNote={onDeleteLessonNote}
+                    />
                   )}
                 </div>
               )}

@@ -11,6 +11,8 @@ import {
 import {
   Award,
   CheckCircle2,
+  FileSpreadsheet,
+  FileText,
   Megaphone,
   Plus,
   RefreshCw,
@@ -33,6 +35,11 @@ import {
   UserProfile,
 } from '../../types/portal';
 import { EmptyState, StatusTag } from '../ui/PortalPrimitives';
+import {
+  buildCohortAnalyticsReport,
+  exportCohortReportCsv,
+  exportCohortReportPdf,
+} from '../../lib/reportsExport';
 
 export function AdminAnnouncementsView({
   announcements,
@@ -372,6 +379,8 @@ export function AdminReportsView({
   quizAttempts: QuizAttempt[];
 }) {
   const [statusFilter, setStatusFilter] = useState('all');
+  const [exportNotice, setExportNotice] = useState('');
+  const [exportingFormat, setExportingFormat] = useState<'csv' | 'pdf' | null>(null);
 
   const filteredStudents = useMemo(
     () =>
@@ -381,84 +390,147 @@ export function AdminReportsView({
     [students, statusFilter]
   );
 
-  const assignmentRates = assignments.map((a) => {
-    const subs = assignmentSubmissions.filter(
-      (s) =>
-        s.assignmentId === a.id &&
-        (s.status === 'Submitted' || s.status === 'Under Review' || s.status === 'Evaluated')
-    ).length;
-    const rate = students.length > 0 ? Math.round((subs / students.length) * 100) : 0;
-    return { name: `M${a.weekNumber}`, rate };
-  });
+  const analyticsReport = useMemo(
+    () =>
+      buildCohortAnalyticsReport({
+        allStudents: students,
+        filteredStudents,
+        statusFilter,
+        modules,
+        lessons,
+        lessonProgress,
+        assignments,
+        assignmentSubmissions,
+        projects,
+        projectSubmissions,
+        evaluations,
+        quizAttempts,
+      }),
+    [
+      students,
+      filteredStudents,
+      statusFilter,
+      modules,
+      lessons,
+      lessonProgress,
+      assignments,
+      assignmentSubmissions,
+      projects,
+      projectSubmissions,
+      evaluations,
+      quizAttempts,
+    ]
+  );
 
-  const studentComparison = filteredStudents.map((stu) => {
-    const doneLes = lessonProgress.filter((p) => p.studentUid === stu.uid && p.completed).length;
-    const lesPct = lessons.length > 0 ? Math.round((doneLes / lessons.length) * 100) : 0;
-    const stuEvals = evaluations.filter((e) => e.studentUid === stu.uid);
-    const stuQuizzes = quizAttempts.filter((q) => q.studentUid === stu.uid);
-    const combinedScores = [
-      ...stuEvals.map((e) => (e.maxMarks > 0 ? Math.round((e.marks / e.maxMarks) * 100) : 0)),
-      ...stuQuizzes.map((q) => q.percentage),
-    ];
-    const avgScore =
-      combinedScores.length > 0
-        ? Math.round(combinedScores.reduce((a, b) => a + b, 0) / combinedScores.length)
-        : 0;
-    return {
-      name: stu.fullName.split(' ')[0],
-      fullName: stu.fullName,
-      lessonPct: lesPct,
-      avgScore,
-    };
-  });
+  const assignmentRates = analyticsReport.modules.map((m) => ({
+    name: m.moduleCode,
+    rate: m.submissionRatePct,
+  }));
 
-  const totalProjRate =
-    students.length > 0 && projects.length > 0
-      ? Math.round(
-          (projectSubmissions.filter((s) => s.status === 'Evaluated' || s.status === 'Submitted')
-            .length /
-            (students.length * projects.length)) *
-            100
-        )
-      : 0;
+  const studentComparison = analyticsReport.students.map((stu) => ({
+    name: stu.fullName.split(' ')[0],
+    fullName: stu.fullName,
+    lessonPct: stu.lessonCompletionPct,
+    avgScore: stu.overallAvgScorePct,
+  }));
 
-  const internshipCompletionRate =
-    students.length > 0
-      ? Math.round(
-          (students.filter((s) => s.internshipStatus === 'Completed').length / students.length) *
-            100
-        )
-      : 0;
+  const totalProjRate = analyticsReport.summary.projectSubmissionRatePct;
+  const internshipCompletionRate = analyticsReport.summary.internshipCompletionRatePct;
+
+  const handleExportCsv = () => {
+    setExportingFormat('csv');
+    try {
+      const fileName = exportCohortReportCsv(analyticsReport);
+      setExportNotice(`Exported CSV report: ${fileName}`);
+    } finally {
+      setExportingFormat(null);
+    }
+  };
+
+  const handleExportPdf = () => {
+    setExportingFormat('pdf');
+    try {
+      const fileName = exportCohortReportPdf(analyticsReport);
+      setExportNotice(`Exported PDF report: ${fileName}`);
+    } finally {
+      setExportingFormat(null);
+    }
+  };
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div className="flex items-center gap-2">
-          <span className="text-xs font-medium text-slate-600">Cohort Status Filter:</span>
-          <select
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value)}
-            className="text-sm bg-white border border-slate-300 rounded-lg px-3 py-1.5"
-          >
-            <option value="all">All Students</option>
-            <option value="Active">Active</option>
-            <option value="Completed">Completed</option>
-          </select>
+      <div className="flex flex-wrap items-center justify-between gap-4 bg-white border border-slate-200 rounded-xl p-4">
+        <div className="flex flex-wrap items-center gap-4">
+          <div className="flex items-center gap-2">
+            <span className="text-xs font-medium text-slate-600">Cohort Status Filter:</span>
+            <select
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value)}
+              className="text-sm bg-white border border-slate-300 rounded-lg px-3 py-1.5"
+            >
+              <option value="all">All Students</option>
+              <option value="Active">Active</option>
+              <option value="Completed">Completed</option>
+              <option value="Pending">Pending</option>
+              <option value="Suspended">Suspended</option>
+            </select>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-5 text-xs text-slate-600">
+            <span>
+              Modules Published:{' '}
+              <strong className="font-mono text-slate-900">
+                {analyticsReport.summary.publishedModulesCount}
+              </strong>
+            </span>
+            <span>
+              Project Submission Rate:{' '}
+              <strong className="font-mono text-slate-900">{totalProjRate}%</strong>
+            </span>
+            <span>
+              Internship Completion Rate:{' '}
+              <strong className="font-mono text-slate-900">{internshipCompletionRate}%</strong>
+            </span>
+          </div>
         </div>
 
-        <div className="flex items-center gap-6 text-xs text-slate-600">
-          <span>
-            Modules Published: <strong className="font-mono">{modules.length}</strong>
-          </span>
-          <span>
-            Project Submission Rate: <strong className="font-mono">{totalProjRate}%</strong>
-          </span>
-          <span>
-            Internship Completion Rate:{' '}
-            <strong className="font-mono">{internshipCompletionRate}%</strong>
-          </span>
+        <div className="flex items-center gap-2.5">
+          <button
+            type="button"
+            disabled={exportingFormat !== null}
+            onClick={handleExportCsv}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 disabled:opacity-60 rounded-lg border border-slate-200 transition-colors cursor-pointer"
+          >
+            <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600" />
+            {exportingFormat === 'csv' ? 'Exporting CSV...' : 'Export CSV'}
+          </button>
+          <button
+            type="button"
+            disabled={exportingFormat !== null}
+            onClick={handleExportPdf}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 rounded-lg transition-colors cursor-pointer"
+          >
+            <FileText className="w-3.5 h-3.5" />
+            {exportingFormat === 'pdf' ? 'Generating PDF...' : 'Export PDF'}
+          </button>
         </div>
       </div>
+
+      {exportNotice && (
+        <div className="p-3.5 rounded-lg bg-emerald-50 border border-emerald-200 text-xs font-medium text-emerald-800 flex items-center justify-between gap-2">
+          <span className="flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+            {exportNotice}
+          </span>
+          <button
+            type="button"
+            onClick={() => setExportNotice('')}
+            className="text-emerald-700 hover:text-emerald-900 text-xs font-semibold"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <div className="bg-white border border-slate-200 rounded-xl p-6">
@@ -501,6 +573,80 @@ export function AdminReportsView({
             )}
           </div>
         </div>
+      </div>
+
+      <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+        <div className="px-5 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-base font-semibold text-slate-900">
+              Student Performance Metrics Breakdown
+            </h3>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Showing {analyticsReport.students.length} intern
+              {analyticsReport.students.length === 1 ? '' : 's'} · Avg Lesson Progress{' '}
+              <span className="font-mono font-semibold text-slate-700">
+                {analyticsReport.summary.avgLessonCompletionPct}%
+              </span>{' '}
+              · Avg Score{' '}
+              <span className="font-mono font-semibold text-slate-700">
+                {analyticsReport.summary.avgCohortScorePct}%
+              </span>
+            </p>
+          </div>
+        </div>
+
+        {analyticsReport.students.length === 0 ? (
+          <div className="p-8 text-center text-sm text-slate-400">
+            No student performance records match the current status filter.
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead className="bg-slate-50 text-xs text-slate-500 border-b border-slate-200">
+                <tr>
+                  <th className="px-5 py-3 font-medium">Intern</th>
+                  <th className="px-5 py-3 font-medium">Status</th>
+                  <th className="px-5 py-3 font-medium text-right">Lessons</th>
+                  <th className="px-5 py-3 font-medium text-right">Assignments</th>
+                  <th className="px-5 py-3 font-medium text-right">Quizzes</th>
+                  <th className="px-5 py-3 font-medium text-right">Overall Avg</th>
+                  <th className="px-5 py-3 font-medium text-right">Points</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {analyticsReport.students.map((stu) => (
+                  <tr key={stu.uid} className="hover:bg-slate-50">
+                    <td className="px-5 py-3">
+                      <div className="font-semibold text-slate-900">{stu.fullName}</div>
+                      <div className="text-xs text-slate-500">{stu.email}</div>
+                    </td>
+                    <td className="px-5 py-3">
+                      <StatusTag status={stu.internshipStatus} />
+                    </td>
+                    <td className="px-5 py-3 text-right font-mono tabular-nums text-slate-700">
+                      {stu.lessonsCompleted}/{stu.totalLessons}{' '}
+                      <span className="text-slate-400">({stu.lessonCompletionPct}%)</span>
+                    </td>
+                    <td className="px-5 py-3 text-right font-mono tabular-nums text-slate-700">
+                      {stu.assignmentsSubmitted}/{stu.totalAssignments}{' '}
+                      <span className="text-slate-400">({stu.assignmentsEvaluated} eval)</span>
+                    </td>
+                    <td className="px-5 py-3 text-right font-mono tabular-nums text-slate-700">
+                      {stu.quizzesPassed}/{stu.quizzesAttempted}{' '}
+                      <span className="text-slate-400">({stu.avgQuizPct}%)</span>
+                    </td>
+                    <td className="px-5 py-3 text-right font-mono tabular-nums font-semibold text-emerald-700">
+                      {stu.overallAvgScorePct}%
+                    </td>
+                    <td className="px-5 py-3 text-right font-mono tabular-nums font-semibold text-indigo-700">
+                      {stu.leaderboardPoints}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
     </div>
   );

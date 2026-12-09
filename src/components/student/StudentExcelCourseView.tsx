@@ -24,6 +24,7 @@ import {
   AssignmentSubmission,
   Evaluation,
   Lesson,
+  LessonNote,
   LessonProgress,
   LessonResource,
   Project,
@@ -43,6 +44,7 @@ import { downloadPortalFile, uploadPortalFile } from '../../lib/fileUpload';
 import { ExcelPreset, ExcelSimulator } from '../ExcelSimulator';
 import { LessonMarkdownRenderer } from '../ui/LessonMarkdownRenderer';
 import { EmptyState, StatusTag } from '../ui/PortalPrimitives';
+import { LessonNotesPanel } from './LessonNotesPanel';
 import { ModuleStepBar } from './ModuleStepBar';
 
 interface StudentExcelCourseViewProps {
@@ -50,6 +52,7 @@ interface StudentExcelCourseViewProps {
   lessons: Lesson[];
   resources: LessonResource[];
   lessonProgress: LessonProgress[];
+  lessonNotes: LessonNote[];
   quizzes: Quiz[];
   quizQuestions: QuizQuestion[];
   quizAttempts: QuizAttempt[];
@@ -78,6 +81,13 @@ interface StudentExcelCourseViewProps {
     fileSize: number;
     notes: string;
   }) => Promise<void>;
+  onSaveLessonNote: (params: {
+    lessonId: string;
+    moduleId: string;
+    title: string;
+    contentHtml: string;
+  }) => Promise<LessonNote | null>;
+  onDeleteLessonNote: (lessonId: string) => Promise<void>;
   onOpenProjects: () => void;
   onBackToDashboard?: () => void;
 }
@@ -487,6 +497,7 @@ export function StudentExcelCourseView({
   lessons,
   resources,
   lessonProgress,
+  lessonNotes,
   quizzes,
   quizQuestions,
   quizAttempts,
@@ -498,6 +509,8 @@ export function StudentExcelCourseView({
   onToggleLesson,
   onSubmitAttempt,
   onSubmitAssignment,
+  onSaveLessonNote,
+  onDeleteLessonNote,
   onOpenProjects,
   onBackToDashboard,
 }: StudentExcelCourseViewProps) {
@@ -1190,6 +1203,16 @@ export function StudentExcelCourseView({
                       onRunExcelFormula={handleRunExcelFormula}
                     />
                   </section>
+                )}
+
+                {activeLesson && (
+                  <LessonNotesPanel
+                    lesson={activeLesson}
+                    moduleId={activeModule.id}
+                    note={lessonNotes.find((n) => n.lessonId === activeLesson.id)}
+                    onSaveNote={onSaveLessonNote}
+                    onDeleteNote={onDeleteLessonNote}
+                  />
                 )}
 
                 {/* Downloadable Learning Materials */}

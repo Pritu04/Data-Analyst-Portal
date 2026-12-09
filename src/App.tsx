@@ -60,6 +60,7 @@ import {
   InternshipProgram,
   LeaderboardEntry,
   Lesson,
+  LessonNote,
   LessonProgress,
   LessonResource,
   Project,
@@ -120,6 +121,7 @@ function PortalWorkspace() {
   const [lessons, setLessons] = useState<Lesson[]>([]);
   const [resources, setResources] = useState<LessonResource[]>([]);
   const [lessonProgress, setLessonProgress] = useState<LessonProgress[]>([]);
+  const [lessonNotes, setLessonNotes] = useState<LessonNote[]>([]);
   const [assignments, setAssignments] = useState<Assignment[]>([]);
   const [assignmentFiles, setAssignmentFiles] = useState<AssignmentFile[]>([]);
   const [assignmentSubmissions, setAssignmentSubmissions] = useState<AssignmentSubmission[]>([]);
@@ -144,6 +146,7 @@ function PortalWorkspace() {
       setLessons(data.lessons);
       setResources(data.resources);
       setLessonProgress(data.lessonProgress);
+      setLessonNotes(data.lessonNotes || []);
       setAssignments(data.assignments);
       setAssignmentFiles(data.assignmentFiles);
       setAssignmentSubmissions(data.assignmentSubmissions);
@@ -163,6 +166,36 @@ function PortalWorkspace() {
       setLoadingData(false);
     }
   }, [currentUser, profile]);
+
+  const handleSaveLessonNote = useCallback(
+    async (params: {
+      lessonId: string;
+      moduleId: string;
+      title: string;
+      contentHtml: string;
+    }): Promise<LessonNote | null> => {
+      const res = await portalService.saveLessonNote(params);
+      setLessonNotes((prev) => {
+        if (!res.lessonNote) {
+          return prev.filter((n) => n.lessonId !== params.lessonId);
+        }
+        const idx = prev.findIndex((n) => n.lessonId === params.lessonId);
+        if (idx >= 0) {
+          const next = [...prev];
+          next[idx] = res.lessonNote;
+          return next;
+        }
+        return [...prev, res.lessonNote];
+      });
+      return res.lessonNote;
+    },
+    []
+  );
+
+  const handleDeleteLessonNote = useCallback(async (lessonId: string): Promise<void> => {
+    await portalService.deleteLessonNote(lessonId);
+    setLessonNotes((prev) => prev.filter((n) => n.lessonId !== lessonId));
+  }, []);
 
   useEffect(() => {
     if (authReady && currentUser && profile) {
@@ -477,6 +510,7 @@ function PortalWorkspace() {
               lessons={lessons}
               resources={resources}
               lessonProgress={lessonProgress}
+              lessonNotes={lessonNotes}
               quizzes={quizzes}
               quizQuestions={quizQuestions}
               quizAttempts={quizAttempts}
@@ -510,6 +544,8 @@ function PortalWorkspace() {
                 });
                 await loadPortalData();
               }}
+              onSaveLessonNote={handleSaveLessonNote}
+              onDeleteLessonNote={handleDeleteLessonNote}
               onOpenProjects={() => navigateToTab('projects')}
               onBackToDashboard={() => navigateToTab('dashboard')}
             />
@@ -520,6 +556,7 @@ function PortalWorkspace() {
               lessons={lessons}
               resources={resources}
               lessonProgress={lessonProgress}
+              lessonNotes={lessonNotes}
               quizzes={quizzes}
               quizQuestions={quizQuestions}
               quizAttempts={quizAttempts}
@@ -553,6 +590,8 @@ function PortalWorkspace() {
                 });
                 await loadPortalData();
               }}
+              onSaveLessonNote={handleSaveLessonNote}
+              onDeleteLessonNote={handleDeleteLessonNote}
               onOpenProjects={() => navigateToTab('projects')}
               onBackToDashboard={() => navigateToTab('dashboard')}
             />
@@ -563,6 +602,7 @@ function PortalWorkspace() {
               lessons={lessons}
               resources={resources}
               lessonProgress={lessonProgress}
+              lessonNotes={lessonNotes}
               quizzes={quizzes}
               quizQuestions={quizQuestions}
               quizAttempts={quizAttempts}
@@ -596,6 +636,8 @@ function PortalWorkspace() {
                 });
                 await loadPortalData();
               }}
+              onSaveLessonNote={handleSaveLessonNote}
+              onDeleteLessonNote={handleDeleteLessonNote}
               onOpenProjects={() => navigateToTab('projects')}
               onBackToDashboard={() => navigateToTab('dashboard')}
             />
@@ -606,6 +648,7 @@ function PortalWorkspace() {
               lessons={lessons}
               resources={resources}
               lessonProgress={lessonProgress}
+              lessonNotes={lessonNotes}
               quizzes={quizzes}
               quizQuestions={quizQuestions}
               quizAttempts={quizAttempts}
@@ -639,6 +682,8 @@ function PortalWorkspace() {
                 });
                 await loadPortalData();
               }}
+              onSaveLessonNote={handleSaveLessonNote}
+              onDeleteLessonNote={handleDeleteLessonNote}
               onOpenProjects={() => navigateToTab('projects')}
               onBackToDashboard={() => navigateToTab('dashboard')}
             />
@@ -649,6 +694,7 @@ function PortalWorkspace() {
               lessons={lessons}
               resources={resources}
               lessonProgress={lessonProgress}
+              lessonNotes={lessonNotes}
               quizzes={quizzes}
               quizQuestions={quizQuestions}
               quizAttempts={quizAttempts}
@@ -682,6 +728,8 @@ function PortalWorkspace() {
                 });
                 await loadPortalData();
               }}
+              onSaveLessonNote={handleSaveLessonNote}
+              onDeleteLessonNote={handleDeleteLessonNote}
               onOpenProjects={() => navigateToTab('projects')}
               onBackToDashboard={() => navigateToTab('dashboard')}
             />
@@ -692,6 +740,7 @@ function PortalWorkspace() {
               lessons={lessons}
               resources={resources}
               lessonProgress={lessonProgress}
+              lessonNotes={lessonNotes}
               quizzes={quizzes}
               quizQuestions={quizQuestions}
               quizAttempts={quizAttempts}
@@ -725,6 +774,8 @@ function PortalWorkspace() {
                 });
                 await loadPortalData();
               }}
+              onSaveLessonNote={handleSaveLessonNote}
+              onDeleteLessonNote={handleDeleteLessonNote}
               onOpenProjects={() => navigateToTab('projects')}
               onBackToDashboard={() => navigateToTab('dashboard')}
             />

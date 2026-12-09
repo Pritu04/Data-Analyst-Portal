@@ -276,3 +276,16 @@ export interface LeaderboardEntry {
   isActive: boolean;
   updatedAt?: unknown;
 }
+
+export interface LessonNote {
+  id: string;
+  studentUid: string;
+  lessonId: string;
+  moduleId: string;
+  title: string;
+  contentHtml: string;
+  plainText: string;
+  createdAt?: string;
+  updatedAt: string;
+}
+

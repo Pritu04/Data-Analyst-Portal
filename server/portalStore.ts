@@ -11,6 +11,7 @@ import type {
   InternshipProgram,
   LeaderboardEntry,
   Lesson,
+  LessonNote,
   LessonProgress,
   LessonResource,
   Project,
@@ -22,10 +23,20 @@ import type {
   UserProfile,
   UserRole,
 } from '../src/types/portal.ts';
+import { sanitizeRichTextHtml } from '../src/lib/richTextSanitizer.ts';
 import {
   DEFAULT_PROGRAM_ID,
   buildSeedCurriculum,
 } from '../src/lib/curriculumCatalog.ts';
+import {
+  checkPostgresHealth,
+  closePostgresPool,
+  getOrCreatePostgresSessionSecret,
+  initializePostgresSchema,
+  isPostgresConfigured,
+  loadPortalStateFromPostgres,
+  persistPortalStateToPostgres,
+} from './postgresStorage.ts';
 
 export interface StoredUser {
   uid: string;
@@ -52,6 +63,7 @@ interface PortalDbState {
   lessons: Lesson[];
   resources: LessonResource[];
   lessonProgress: LessonProgress[];
+  lessonNotes: LessonNote[];
   assignments: Assignment[];
   assignmentFiles: AssignmentFile[];
   assignmentSubmissions: AssignmentSubmission[];
@@ -71,12 +83,14 @@ interface PortalDbState {
   };
 }
 
-const DATA_DIR = path.resolve(process.cwd(), 'data');
+const DATA_DIR = process.env.DATA_DIR
+  ? path.resolve(process.env.DATA_DIR)
+  : path.resolve(process.cwd(), 'data');
 const DB_FILE = path.join(DATA_DIR, 'portal-db.json');
 
 const SESSION_SECRET_FILE = path.join(DATA_DIR, '.session-secret');
 
-function resolveSessionSecret(): string {
+function resolveFileSessionSecret(): string {
   const envSecret = process.env.SESSION_SECRET?.trim();
   if (envSecret && envSecret.length >= 16) {
     return envSecret;
@@ -99,7 +113,7 @@ function resolveSessionSecret(): string {
   }
 }
 
-const SESSION_SECRET = resolveSessionSecret();
+let activeSessionSecret = resolveFileSessionSecret();
 
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -176,20 +190,20 @@ export function signSessionToken(user: Pick<StoredUser, 'uid' | 'email' | 'role'
   };
   const payloadB64 = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
   const sig = crypto
-    .createHmac('sha256', SESSION_SECRET)
+    .createHmac('sha256', activeSessionSecret)
     .update(payloadB64)
     .digest('base64url');
   return `${payloadB64}.${sig}`;
 }
 
-export function verifySessionToken(token: string): SessionPayload | null {
+export async function verifySessionToken(token: string): Promise<SessionPayload | null> {
   const parts = token.split('.');
   if (parts.length !== 2) return null;
   const [payloadB64, sigB64] = parts;
   if (!payloadB64 || !sigB64) return null;
 
   const expectedSig = crypto
-    .createHmac('sha256', SESSION_SECRET)
+    .createHmac('sha256', activeSessionSecret)
     .update(payloadB64)
     .digest('base64url');
 
@@ -211,11 +225,11 @@ export function verifySessionToken(token: string): SessionPayload | null {
     let user = db.users.find((u) => u.uid === parsed.uid);
     if (!user && parsed.uid === 'demo_student_01' && parsed.role === 'student') {
       const demo = ensureDemoStudentAccount(db);
-      if (demo.changed) persistDb(db);
+      if (demo.changed) await persistDb(db);
       user = demo.user;
     } else if (!user && parsed.uid === 'demo_admin_01' && parsed.role === 'admin') {
       const demoAdmin = ensureDemoAdminAccount(db);
-      if (demoAdmin.changed) persistDb(db);
+      if (demoAdmin.changed) await persistDb(db);
       user = demoAdmin.user;
     }
     if (!user || user.role !== parsed.role) return null;
@@ -234,6 +248,7 @@ function emptyDbState(): PortalDbState {
     lessons: [],
     resources: [],
     lessonProgress: [],
+    lessonNotes: [],
     assignments: [],
     assignmentFiles: [],
     assignmentSubmissions: [],
@@ -256,14 +271,23 @@ function emptyDbState(): PortalDbState {
 const CURRENT_SEED_VERSION = 4;
 
 let cachedDb: PortalDbState | null = null;
+let postgresActive = false;
 
-function persistDb(state: PortalDbState): void {
+function persistDbToFile(state: PortalDbState): void {
   if (!fs.existsSync(DATA_DIR)) {
     fs.mkdirSync(DATA_DIR, { recursive: true });
   }
   const tmpFile = `${DB_FILE}.${process.pid}.tmp`;
   fs.writeFileSync(tmpFile, JSON.stringify(state, null, 2), 'utf8');
   fs.renameSync(tmpFile, DB_FILE);
+}
+
+async function persistDb(state: PortalDbState): Promise<void> {
+  if (postgresActive) {
+    await persistPortalStateToPostgres(state);
+    return;
+  }
+  persistDbToFile(state);
 }
 
 function upsertById<T extends { id: string }>(target: T[], incoming: T[]): { added: number; updated: number } {
@@ -307,29 +331,29 @@ function applySeedCurriculumToState(state: PortalDbState, authorUid = 'system_ad
   return bundle;
 }
 
+function readFileDbState(): PortalDbState | null {
+  if (!fs.existsSync(DB_FILE)) return null;
+  try {
+    const raw = fs.readFileSync(DB_FILE, 'utf8');
+    const parsed = JSON.parse(raw) as Partial<PortalDbState>;
+    return {
+      ...emptyDbState(),
+      ...parsed,
+      meta: {
+        version: typeof parsed.meta?.version === 'number' ? parsed.meta.version : 1,
+        curriculumSeeded: Boolean(parsed.meta?.curriculumSeeded),
+        seededAt: parsed.meta?.seededAt,
+      },
+    };
+  } catch {
+    return null;
+  }
+}
+
 function getDb(): PortalDbState {
   if (cachedDb) return cachedDb;
 
-  let loaded: PortalDbState | null = null;
-  if (fs.existsSync(DB_FILE)) {
-    try {
-      const raw = fs.readFileSync(DB_FILE, 'utf8');
-      const parsed = JSON.parse(raw) as Partial<PortalDbState>;
-      loaded = {
-        ...emptyDbState(),
-        ...parsed,
-        meta: {
-          version: typeof parsed.meta?.version === 'number' ? parsed.meta.version : 1,
-          curriculumSeeded: Boolean(parsed.meta?.curriculumSeeded),
-          seededAt: parsed.meta?.seededAt,
-        },
-      };
-    } catch {
-      loaded = null;
-    }
-  }
-
-  const state = loaded ?? emptyDbState();
+  const state = readFileDbState() ?? emptyDbState();
   if (
     !state.meta.curriculumSeeded ||
     state.meta.version < CURRENT_SEED_VERSION ||
@@ -337,14 +361,76 @@ function getDb(): PortalDbState {
     state.modules.length === 0
   ) {
     applySeedCurriculumToState(state, 'system_admin');
-    persistDb(state);
+    persistDbToFile(state);
   }
   cachedDb = state;
   return cachedDb;
 }
 
-export function initializePortalStore(): void {
+export async function initializePortalStore(): Promise<void> {
+  if (isPostgresConfigured()) {
+    try {
+      await initializePostgresSchema();
+      postgresActive = true;
+
+      const envSecret = process.env.SESSION_SECRET?.trim();
+      if (envSecret && envSecret.length >= 16) {
+        activeSessionSecret = envSecret;
+      } else {
+        activeSessionSecret = await getOrCreatePostgresSessionSecret();
+      }
+
+      const pgState = await loadPortalStateFromPostgres();
+      const initialState = pgState ?? readFileDbState() ?? emptyDbState();
+      const needsSeed =
+        !initialState.meta.curriculumSeeded ||
+        initialState.meta.version < CURRENT_SEED_VERSION ||
+        initialState.programs.length === 0 ||
+        initialState.modules.length === 0;
+
+      if (needsSeed) {
+        applySeedCurriculumToState(initialState, 'system_admin');
+      }
+
+      cachedDb = initialState;
+      if (!pgState || needsSeed) {
+        await persistDb(initialState);
+      }
+      return;
+    } catch (err) {
+      postgresActive = false;
+      await closePostgresPool().catch(() => {});
+      if (process.env.POSTGRES_REQUIRED === 'true') {
+        throw err;
+      }
+      console.warn(
+        'PostgreSQL unavailable during startup; falling back to local file storage:',
+        err instanceof Error ? err.message : err
+      );
+    }
+  }
+
+  postgresActive = false;
   getDb();
+}
+
+export function getStorageMode(): 'postgres' | 'file' {
+  return postgresActive ? 'postgres' : 'file';
+}
+
+export async function getStoreHealth(): Promise<{ ok: boolean; storage: 'postgres' | 'file' }> {
+  const storage = getStorageMode();
+  if (storage === 'postgres') {
+    const ok = await checkPostgresHealth();
+    return { ok, storage };
+  }
+  return { ok: true, storage };
+}
+
+export async function shutdownPortalStore(): Promise<void> {
+  if (postgresActive) {
+    await closePostgresPool();
+  }
 }
 
 function preferV2Records<T extends { id: string }>(
@@ -440,11 +526,11 @@ export function getAuthSetupStatus(): {
   };
 }
 
-export function setupFirstAdmin(params: {
+export async function setupFirstAdmin(params: {
   fullName: string;
   email: string;
   password: string;
-}): { token: string; user: { uid: string; email: string; role: UserRole }; profile: UserProfile } {
+}): Promise<{ token: string; user: { uid: string; email: string; role: UserRole }; profile: UserProfile }> {
   const db = getDb();
   if (db.users.some((u) => u.role === 'admin' && !u.isDemo)) {
     throw Object.assign(new Error('Administrator account has already been configured. Please sign in.'), {
@@ -504,7 +590,7 @@ export function setupFirstAdmin(params: {
 
   db.users.push(user);
   db.profiles.push(profile);
-  persistDb(db);
+  await persistDb(db);
 
   const token = signSessionToken(user);
   return {
@@ -514,7 +600,7 @@ export function setupFirstAdmin(params: {
   };
 }
 
-export function registerStudentAccount(params: {
+export async function registerStudentAccount(params: {
   fullName: string;
   email: string;
   phoneNumber: string;
@@ -522,7 +608,7 @@ export function registerStudentAccount(params: {
   degree: string;
   graduationYear: number;
   password: string;
-}): { token: string; user: { uid: string; email: string; role: UserRole }; profile: UserProfile } {
+}): Promise<{ token: string; user: { uid: string; email: string; role: UserRole }; profile: UserProfile }> {
   const db = getDb();
   const email = normalizeEmail(params.email);
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
@@ -571,7 +657,7 @@ export function registerStudentAccount(params: {
   db.users.push(user);
   db.profiles.push(profile);
   recalculateLeaderboardEntry(db, uid);
-  persistDb(db);
+  await persistDb(db);
 
   const token = signSessionToken(user);
   return {
@@ -581,11 +667,11 @@ export function registerStudentAccount(params: {
   };
 }
 
-export function loginWithCredentials(params: {
+export async function loginWithCredentials(params: {
   email: string;
   password: string;
   expectedRole?: UserRole;
-}): { token: string; user: { uid: string; email: string; role: UserRole }; profile: UserProfile } {
+}): Promise<{ token: string; user: { uid: string; email: string; role: UserRole }; profile: UserProfile }> {
   const db = getDb();
   const email = normalizeEmail(params.email);
   const password = typeof params.password === 'string' ? params.password : '';
@@ -636,7 +722,7 @@ export function loginWithCredentials(params: {
       };
       db.users.push(user);
       db.profiles.push(profile);
-      persistDb(db);
+      await persistDb(db);
     }
     const profile = db.profiles.find((p) => p.uid === user!.uid);
     if (!profile) {
@@ -793,11 +879,11 @@ function ensureDemoAdminAccount(db: PortalDbState): {
   return { user: adminUser, profile: adminProfile, changed };
 }
 
-export function loginAsDemoRole(role: UserRole): {
+export async function loginAsDemoRole(role: UserRole): Promise<{
   token: string;
   user: { uid: string; email: string; role: UserRole };
   profile: UserProfile;
-} {
+}> {
   if (role !== 'student' && role !== 'admin') {
     throw Object.assign(new Error('Invalid demo role requested.'), { statusCode: 400 });
   }
@@ -813,7 +899,7 @@ export function loginAsDemoRole(role: UserRole): {
 
   if (role === 'student') {
     if (demoStudent.changed) {
-      persistDb(db);
+      await persistDb(db);
     }
     return {
       token: signSessionToken(demoStudent.user),
@@ -828,7 +914,7 @@ export function loginAsDemoRole(role: UserRole): {
 
   const demoAdmin = ensureDemoAdminAccount(db);
   if (demoStudent.changed || demoAdmin.changed) {
-    persistDb(db);
+    await persistDb(db);
   }
 
   return {
@@ -843,7 +929,7 @@ export function getUserProfileByUid(uid: string): UserProfile | null {
   return db.profiles.find((p) => p.uid === uid) || null;
 }
 
-export function updateStudentProfile(
+export async function updateStudentProfile(
   uid: string,
   updates: {
     fullName: string;
@@ -852,7 +938,7 @@ export function updateStudentProfile(
     degree: string;
     graduationYear: number;
   }
-): UserProfile {
+): Promise<UserProfile> {
   const db = getDb();
   const idx = db.profiles.findIndex((p) => p.uid === uid);
   if (idx < 0) {
@@ -881,7 +967,7 @@ export function updateStudentProfile(
       updatedAt: nowIso(),
     };
   }
-  persistDb(db);
+  await persistDb(db);
   return db.profiles[idx];
 }
 
@@ -917,6 +1003,8 @@ export function getBootstrapData(uid: string, isAdmin: boolean) {
   const lessonProgress = isAdmin
     ? [...db.lessonProgress]
     : db.lessonProgress.filter((lp) => lp.studentUid === uid);
+
+  const lessonNotes = db.lessonNotes.filter((ln) => ln.studentUid === uid);
 
   const assignments = preferV2Records(
     isAdmin
@@ -1003,6 +1091,7 @@ export function getBootstrapData(uid: string, isAdmin: boolean) {
     lessons,
     resources,
     lessonProgress,
+    lessonNotes,
     assignments,
     assignmentFiles,
     assignmentSubmissions,
@@ -1021,12 +1110,12 @@ export function getBootstrapData(uid: string, isAdmin: boolean) {
 
 // --- Student Actions ---
 
-export function toggleLessonCompletion(params: {
+export async function toggleLessonCompletion(params: {
   studentUid: string;
   lessonId: string;
   moduleId: string;
   completed: boolean;
-}): LessonProgress {
+}): Promise<LessonProgress> {
   const db = getDb();
   const lesson = db.lessons.find((l) => l.id === params.lessonId && l.isPublished);
   if (!lesson) {
@@ -1059,18 +1148,92 @@ export function toggleLessonCompletion(params: {
   }
 
   recalculateLeaderboardEntry(db, params.studentUid);
-  persistDb(db);
+  await persistDb(db);
   return record;
 }
 
-export function syncOwnLeaderboard(studentUid: string): LeaderboardEntry[] {
+export async function saveLessonNote(params: {
+  studentUid: string;
+  lessonId: string;
+  moduleId: string;
+  title?: string;
+  contentHtml: string;
+}): Promise<{ lessonNote: LessonNote | null; deleted: boolean }> {
+  const db = getDb();
+  const lesson = db.lessons.find((l) => l.id === params.lessonId && l.isPublished);
+  if (!lesson) {
+    throw Object.assign(new Error('Lesson not found.'), { statusCode: 404 });
+  }
+
+  const sanitized = sanitizeRichTextHtml(params.contentHtml, 30000);
+  const id = `${params.studentUid}_${lesson.id}`;
+  const existingIdx = db.lessonNotes.findIndex(
+    (ln) => ln.id === id && ln.studentUid === params.studentUid
+  );
+
+  if (!sanitized.plainText) {
+    if (existingIdx >= 0) {
+      db.lessonNotes.splice(existingIdx, 1);
+      await persistDb(db);
+    }
+    return { lessonNote: null, deleted: true };
+  }
+
+  const now = nowIso();
+  const cleanTitle = normalizeBoundedString(
+    params.title ?? lesson.title,
+    1,
+    180,
+    lesson.title
+  );
+
+  const record: LessonNote = {
+    id,
+    studentUid: params.studentUid,
+    lessonId: lesson.id,
+    moduleId: lesson.moduleId || params.moduleId,
+    title: cleanTitle,
+    contentHtml: sanitized.html,
+    plainText: sanitized.plainText,
+    createdAt: existingIdx >= 0 ? db.lessonNotes[existingIdx].createdAt || now : now,
+    updatedAt: now,
+  };
+
+  if (existingIdx >= 0) {
+    db.lessonNotes[existingIdx] = record;
+  } else {
+    db.lessonNotes.push(record);
+  }
+
+  await persistDb(db);
+  return { lessonNote: record, deleted: false };
+}
+
+export async function deleteLessonNote(params: {
+  studentUid: string;
+  lessonId: string;
+}): Promise<boolean> {
+  const db = getDb();
+  const id = `${params.studentUid}_${params.lessonId}`;
+  const beforeLen = db.lessonNotes.length;
+  db.lessonNotes = db.lessonNotes.filter(
+    (ln) => !(ln.id === id && ln.studentUid === params.studentUid)
+  );
+  if (db.lessonNotes.length !== beforeLen) {
+    await persistDb(db);
+    return true;
+  }
+  return false;
+}
+
+export async function syncOwnLeaderboard(studentUid: string): Promise<LeaderboardEntry[]> {
   const db = getDb();
   recalculateLeaderboardEntry(db, studentUid);
-  persistDb(db);
+  await persistDb(db);
   return getBootstrapData(studentUid, false).leaderboard;
 }
 
-export function submitAssignmentWork(params: {
+export async function submitAssignmentWork(params: {
   assignmentId: string;
   studentUid: string;
   studentName: string;
@@ -1080,7 +1243,7 @@ export function submitAssignmentWork(params: {
   fileType: string;
   fileSize: number;
   notes: string;
-}): AssignmentSubmission {
+}): Promise<AssignmentSubmission> {
   const db = getDb();
   const assignment = db.assignments.find((a) => a.id === params.assignmentId && a.isPublished);
   if (!assignment) {
@@ -1121,11 +1284,11 @@ export function submitAssignmentWork(params: {
   } else {
     db.assignmentSubmissions.push(record);
   }
-  persistDb(db);
+  await persistDb(db);
   return record;
 }
 
-export function submitProjectWork(params: {
+export async function submitProjectWork(params: {
   projectId: string;
   studentUid: string;
   studentName: string;
@@ -1134,7 +1297,7 @@ export function submitProjectWork(params: {
   fileType: string;
   repoOrDashboardUrl: string;
   notes: string;
-}): ProjectSubmission {
+}): Promise<ProjectSubmission> {
   const db = getDb();
   const project = db.projects.find((p) => p.id === params.projectId && p.isPublished);
   if (!project) {
@@ -1165,17 +1328,17 @@ export function submitProjectWork(params: {
   } else {
     db.projectSubmissions.push(record);
   }
-  persistDb(db);
+  await persistDb(db);
   return record;
 }
 
-export function submitQuizAttempt(params: {
+export async function submitQuizAttempt(params: {
   quizId: string;
   studentUid: string;
   studentName: string;
   answers: number[];
   timeSpentSeconds: number;
-}): QuizAttempt {
+}): Promise<QuizAttempt> {
   const db = getDb();
   const quiz = db.quizzes.find((q) => q.id === params.quizId && q.isPublished);
   if (!quiz) {
@@ -1219,7 +1382,7 @@ export function submitQuizAttempt(params: {
   };
 
   db.quizAttempts.push(attempt);
-  persistDb(db);
+  await persistDb(db);
   return attempt;
 }
 
@@ -1234,10 +1397,10 @@ export function verifyCertificateById(certificateId: string): Certificate | null
 
 // --- Admin Actions ---
 
-export function adminUpdateStudentStatus(
+export async function adminUpdateStudentStatus(
   studentUid: string,
   internshipStatus: UserProfile['internshipStatus']
-): void {
+): Promise<void> {
   const allowed: UserProfile['internshipStatus'][] = ['Active', 'Completed', 'Suspended', 'Pending'];
   if (!allowed.includes(internshipStatus)) {
     throw Object.assign(new Error('Invalid internship status.'), { statusCode: 400 });
@@ -1253,13 +1416,13 @@ export function adminUpdateStudentStatus(
     updatedAt: nowIso(),
   };
   recalculateLeaderboardEntry(db, studentUid);
-  persistDb(db);
+  await persistDb(db);
 }
 
-export function saveProgram(
+export async function saveProgram(
   program: Omit<InternshipProgram, 'id' | 'createdAt' | 'updatedAt'>,
   existingId?: string
-): InternshipProgram {
+): Promise<InternshipProgram> {
   const db = getDb();
   const id = existingId || makeSafeId('prog');
   const now = nowIso();
@@ -1277,14 +1440,14 @@ export function saveProgram(
   };
   if (idx >= 0) db.programs[idx] = record;
   else db.programs.push(record);
-  persistDb(db);
+  await persistDb(db);
   return record;
 }
 
-export function saveModule(
+export async function saveModule(
   mod: Omit<SyllabusModule, 'id' | 'createdAt' | 'updatedAt'>,
   existingId?: string
-): string {
+): Promise<string> {
   const db = getDb();
   const id = existingId || makeSafeId('mod');
   const now = nowIso();
@@ -1306,20 +1469,20 @@ export function saveModule(
   };
   if (idx >= 0) db.modules[idx] = record;
   else db.modules.push(record);
-  persistDb(db);
+  await persistDb(db);
   return id;
 }
 
-export function deleteModule(moduleId: string): void {
+export async function deleteModule(moduleId: string): Promise<void> {
   const db = getDb();
   db.modules = db.modules.filter((m) => m.id !== moduleId);
-  persistDb(db);
+  await persistDb(db);
 }
 
-export function saveLesson(
+export async function saveLesson(
   les: Omit<Lesson, 'id' | 'createdAt' | 'updatedAt'>,
   existingId?: string
-): string {
+): Promise<string> {
   const db = getDb();
   const id = existingId || makeSafeId('les');
   const now = nowIso();
@@ -1340,17 +1503,20 @@ export function saveLesson(
   };
   if (idx >= 0) db.lessons[idx] = record;
   else db.lessons.push(record);
-  persistDb(db);
+  await persistDb(db);
   return id;
 }
 
-export function deleteLesson(lessonId: string): void {
+export async function deleteLesson(lessonId: string): Promise<void> {
   const db = getDb();
   db.lessons = db.lessons.filter((l) => l.id !== lessonId);
-  persistDb(db);
+  db.lessonNotes = db.lessonNotes.filter((n) => n.lessonId !== lessonId);
+  await persistDb(db);
 }
 
-export function createLessonResource(res: Omit<LessonResource, 'id' | 'createdAt'>): string {
+export async function createLessonResource(
+  res: Omit<LessonResource, 'id' | 'createdAt'>
+): Promise<string> {
   const db = getDb();
   const id = makeSafeId('res');
   const record: LessonResource = {
@@ -1365,20 +1531,20 @@ export function createLessonResource(res: Omit<LessonResource, 'id' | 'createdAt
     createdAt: nowIso(),
   };
   db.resources.push(record);
-  persistDb(db);
+  await persistDb(db);
   return id;
 }
 
-export function deleteLessonResource(resourceId: string): void {
+export async function deleteLessonResource(resourceId: string): Promise<void> {
   const db = getDb();
   db.resources = db.resources.filter((r) => r.id !== resourceId);
-  persistDb(db);
+  await persistDb(db);
 }
 
-export function saveAssignment(
+export async function saveAssignment(
   asgn: Omit<Assignment, 'id' | 'createdAt' | 'updatedAt'>,
   existingId?: string
-): string {
+): Promise<string> {
   const db = getDb();
   const id = existingId || makeSafeId('asgn');
   const now = nowIso();
@@ -1405,17 +1571,19 @@ export function saveAssignment(
   };
   if (idx >= 0) db.assignments[idx] = record;
   else db.assignments.push(record);
-  persistDb(db);
+  await persistDb(db);
   return id;
 }
 
-export function deleteAssignment(assignmentId: string): void {
+export async function deleteAssignment(assignmentId: string): Promise<void> {
   const db = getDb();
   db.assignments = db.assignments.filter((a) => a.id !== assignmentId);
-  persistDb(db);
+  await persistDb(db);
 }
 
-export function createAssignmentFile(file: Omit<AssignmentFile, 'id' | 'createdAt'>): string {
+export async function createAssignmentFile(
+  file: Omit<AssignmentFile, 'id' | 'createdAt'>
+): Promise<string> {
   const db = getDb();
   const id = makeSafeId('af');
   const record: AssignmentFile = {
@@ -1430,11 +1598,11 @@ export function createAssignmentFile(file: Omit<AssignmentFile, 'id' | 'createdA
     createdAt: nowIso(),
   };
   db.assignmentFiles.push(record);
-  persistDb(db);
+  await persistDb(db);
   return id;
 }
 
-export function adminEvaluateSubmission(params: {
+export async function adminEvaluateSubmission(params: {
   targetType: 'assignment' | 'project';
   targetId: string;
   submissionId: string;
@@ -1444,7 +1612,7 @@ export function adminEvaluateSubmission(params: {
   feedback: string;
   decision: 'Evaluated' | 'Resubmission Required';
   evaluatorUid: string;
-}): void {
+}): Promise<void> {
   const db = getDb();
   const evalId = `eval_${params.submissionId}`;
   const now = nowIso();
@@ -1491,23 +1659,23 @@ export function adminEvaluateSubmission(params: {
     }
   }
 
-  persistDb(db);
+  await persistDb(db);
 }
 
-export function syncCohortLeaderboard(): LeaderboardEntry[] {
+export async function syncCohortLeaderboard(): Promise<LeaderboardEntry[]> {
   const db = getDb();
   const students = db.profiles.filter((p) => p.role === 'student');
   for (const stu of students) {
     recalculateLeaderboardEntry(db, stu.uid);
   }
-  persistDb(db);
+  await persistDb(db);
   return getBootstrapData('', true).leaderboard;
 }
 
-export function saveProject(
+export async function saveProject(
   proj: Omit<Project, 'id' | 'createdAt' | 'updatedAt'>,
   existingId?: string
-): string {
+): Promise<string> {
   const db = getDb();
   const id = existingId || makeSafeId('proj');
   const now = nowIso();
@@ -1532,20 +1700,20 @@ export function saveProject(
   };
   if (idx >= 0) db.projects[idx] = record;
   else db.projects.push(record);
-  persistDb(db);
+  await persistDb(db);
   return id;
 }
 
-export function deleteProject(projectId: string): void {
+export async function deleteProject(projectId: string): Promise<void> {
   const db = getDb();
   db.projects = db.projects.filter((p) => p.id !== projectId);
-  persistDb(db);
+  await persistDb(db);
 }
 
-export function saveQuiz(
+export async function saveQuiz(
   quiz: Omit<Quiz, 'id' | 'createdAt' | 'updatedAt'>,
   existingId?: string
-): string {
+): Promise<string> {
   const db = getDb();
   const id = existingId || makeSafeId('quiz');
   const now = nowIso();
@@ -1564,20 +1732,20 @@ export function saveQuiz(
   };
   if (idx >= 0) db.quizzes[idx] = record;
   else db.quizzes.push(record);
-  persistDb(db);
+  await persistDb(db);
   return id;
 }
 
-export function deleteQuiz(quizId: string): void {
+export async function deleteQuiz(quizId: string): Promise<void> {
   const db = getDb();
   db.quizzes = db.quizzes.filter((q) => q.id !== quizId);
-  persistDb(db);
+  await persistDb(db);
 }
 
-export function saveQuizQuestion(
+export async function saveQuizQuestion(
   qq: Omit<QuizQuestion, 'id' | 'createdAt'>,
   existingId?: string
-): string {
+): Promise<string> {
   const db = getDb();
   const id = existingId || makeSafeId('qq');
   const idx = db.quizQuestions.findIndex((q) => q.id === id);
@@ -1598,20 +1766,20 @@ export function saveQuizQuestion(
   };
   if (idx >= 0) db.quizQuestions[idx] = record;
   else db.quizQuestions.push(record);
-  persistDb(db);
+  await persistDb(db);
   return id;
 }
 
-export function deleteQuizQuestion(questionId: string): void {
+export async function deleteQuizQuestion(questionId: string): Promise<void> {
   const db = getDb();
   db.quizQuestions = db.quizQuestions.filter((q) => q.id !== questionId);
-  persistDb(db);
+  await persistDb(db);
 }
 
-export function saveAnnouncement(
+export async function saveAnnouncement(
   ann: Omit<Announcement, 'id' | 'createdAt' | 'updatedAt'>,
   existingId?: string
-): string {
+): Promise<string> {
   const db = getDb();
   const id = existingId || makeSafeId('ann');
   const now = nowIso();
@@ -1637,17 +1805,17 @@ export function saveAnnouncement(
   };
   if (idx >= 0) db.announcements[idx] = record;
   else db.announcements.push(record);
-  persistDb(db);
+  await persistDb(db);
   return id;
 }
 
-export function deleteAnnouncement(announcementId: string): void {
+export async function deleteAnnouncement(announcementId: string): Promise<void> {
   const db = getDb();
   db.announcements = db.announcements.filter((a) => a.id !== announcementId);
-  persistDb(db);
+  await persistDb(db);
 }
 
-export function issueCertificate(params: {
+export async function issueCertificate(params: {
   certificateId: string;
   studentUid: string;
   studentName: string;
@@ -1658,7 +1826,7 @@ export function issueCertificate(params: {
   authorizedSignatory: string;
   verificationUrl: string;
   issuedByUid: string;
-}): Certificate {
+}): Promise<Certificate> {
   const db = getDb();
   const certId = params.certificateId.trim().replace(/[^a-zA-Z0-9_\-]/g, '_');
   if (!certId) {
@@ -1693,14 +1861,14 @@ export function issueCertificate(params: {
     };
   }
 
-  persistDb(db);
+  await persistDb(db);
   return cert;
 }
 
-export function updateCertificateStatus(
+export async function updateCertificateStatus(
   certificateId: string,
   status: 'Issued' | 'Revoked'
-): void {
+): Promise<void> {
   const db = getDb();
   const idx = db.certificates.findIndex(
     (c) => c.certificateId === certificateId || c.id === certificateId
@@ -1712,13 +1880,15 @@ export function updateCertificateStatus(
     ...db.certificates[idx],
     status: status === 'Revoked' ? 'Revoked' : 'Issued',
   };
-  persistDb(db);
+  await persistDb(db);
 }
 
-export function syncCurriculumFromAdmin(adminUid: string): { seeded: boolean; message: string } {
+export async function syncCurriculumFromAdmin(
+  adminUid: string
+): Promise<{ seeded: boolean; message: string }> {
   const db = getDb();
   const bundle = applySeedCurriculumToState(db, adminUid);
-  persistDb(db);
+  await persistDb(db);
   return {
     seeded: true,
     message: `Synchronized ${bundle.programs.length} programs, ${bundle.modules.length} modules, ${bundle.lessons.length} lessons, ${bundle.assignments.length} assignments, ${bundle.projects.length} real-world projects, and ${bundle.quizzes.length} assessments.`,

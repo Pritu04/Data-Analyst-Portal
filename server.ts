@@ -1,10 +1,10 @@
+import 'dotenv/config';
 import express, { type Request, type Response, type NextFunction } from 'express';
 import http from 'http';
 import path from 'path';
 import fs from 'fs';
 import crypto from 'crypto';
 import multer from 'multer';
-import { createServer as createViteServer } from 'vite';
 import { SAMPLE_DATASETS } from './src/lib/sampleDatasets.ts';
 import {
   type SessionPayload,
@@ -15,6 +15,7 @@ import {
   deleteAnnouncement,
   deleteAssignment,
   deleteLesson,
+  deleteLessonNote,
   deleteLessonResource,
   deleteModule,
   deleteProject,
@@ -22,6 +23,8 @@ import {
   deleteQuizQuestion,
   getAuthSetupStatus,
   getBootstrapData,
+  getStorageMode,
+  getStoreHealth,
   getUserProfileByUid,
   initializePortalStore,
   issueCertificate,
@@ -31,12 +34,14 @@ import {
   saveAnnouncement,
   saveAssignment,
   saveLesson,
+  saveLessonNote,
   saveModule,
   saveProgram,
   saveProject,
   saveQuiz,
   saveQuizQuestion,
   setupFirstAdmin,
+  shutdownPortalStore,
   submitAssignmentWork,
   submitProjectWork,
   submitQuizAttempt,
@@ -50,12 +55,13 @@ import {
   verifySessionToken,
 } from './server/portalStore.ts';
 
-initializePortalStore();
-
 const app = express();
+app.set('trust proxy', 1);
 const PORT = Number(process.env.PORT) || 3000;
 
-const uploadsDir = path.resolve(process.cwd(), 'uploads');
+const uploadsDir = process.env.UPLOADS_DIR
+  ? path.resolve(process.env.UPLOADS_DIR)
+  : path.resolve(process.cwd(), 'uploads');
 if (!fs.existsSync(uploadsDir)) {
   fs.mkdirSync(uploadsDir, { recursive: true });
 }
@@ -110,7 +116,7 @@ interface AuthenticatedRequest extends Request {
   user?: SessionPayload;
 }
 
-const requireAuth = (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+const requireAuth = async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
   const authHeader = req.headers.authorization;
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
     res.status(401).json({ error: 'Unauthorized: Missing authentication token' });
@@ -118,7 +124,7 @@ const requireAuth = (req: AuthenticatedRequest, res: Response, next: NextFunctio
   }
 
   const token = authHeader.slice('Bearer '.length).trim();
-  const payload = verifySessionToken(token);
+  const payload = await verifySessionToken(token);
   if (!payload) {
     res.status(401).json({ error: 'Unauthorized: Invalid or expired session' });
     return;
@@ -148,8 +154,13 @@ app.use(express.json({ limit: '1mb' }));
 
 // --- Health & Public Endpoints ---
 
-app.get('/api/health', (_req, res) => {
-  res.json({ status: 'ok' });
+app.get(['/api/health', '/healthz'], async (_req, res) => {
+  const health = await getStoreHealth();
+  if (!health.ok) {
+    res.status(503).json({ status: 'error', storage: health.storage });
+    return;
+  }
+  res.json({ status: 'ok', storage: health.storage, uptime: Math.round(process.uptime()) });
 });
 
 app.get('/api/datasets/:slug', (req: Request, res: Response) => {
@@ -179,19 +190,19 @@ app.get('/api/auth/status', (_req, res) => {
   res.json(getAuthSetupStatus());
 });
 
-app.post('/api/auth/register', (req: Request, res: Response) => {
+app.post('/api/auth/register', async (req: Request, res: Response) => {
   try {
-    const result = registerStudentAccount(req.body || {});
+    const result = await registerStudentAccount(req.body || {});
     res.status(201).json(result);
   } catch (err) {
     sendError(res, err, 'Unable to register account.');
   }
 });
 
-app.post('/api/auth/login', (req: Request, res: Response) => {
+app.post('/api/auth/login', async (req: Request, res: Response) => {
   try {
     const { email, password, expectedRole } = req.body || {};
-    const result = loginWithCredentials({
+    const result = await loginWithCredentials({
       email: String(email || ''),
       password: String(password || ''),
       expectedRole:
@@ -203,23 +214,23 @@ app.post('/api/auth/login', (req: Request, res: Response) => {
   }
 });
 
-app.post('/api/auth/admin-setup', (req: Request, res: Response) => {
+app.post('/api/auth/admin-setup', async (req: Request, res: Response) => {
   try {
-    const result = setupFirstAdmin(req.body || {});
+    const result = await setupFirstAdmin(req.body || {});
     res.status(201).json(result);
   } catch (err) {
     sendError(res, err, 'Unable to initialize administrator account.');
   }
 });
 
-app.post('/api/auth/demo-login', (req: Request, res: Response) => {
+app.post('/api/auth/demo-login', async (req: Request, res: Response) => {
   try {
     const role = req.body?.role === 'admin' ? 'admin' : req.body?.role === 'student' ? 'student' : null;
     if (!role) {
       res.status(400).json({ error: 'Please specify role: student or admin.' });
       return;
     }
-    const result = loginAsDemoRole(role);
+    const result = await loginAsDemoRole(role);
     res.json(result);
   } catch (err) {
     sendError(res, err, 'Unable to start demo session.');
@@ -294,19 +305,19 @@ app.get('/api/portal/bootstrap', requireAuth, (req: AuthenticatedRequest, res: R
   }
 });
 
-app.put('/api/profile', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+app.put('/api/profile', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
   try {
-    const updated = updateStudentProfile(req.user!.uid, req.body || {});
+    const updated = await updateStudentProfile(req.user!.uid, req.body || {});
     res.json({ profile: updated });
   } catch (err) {
     sendError(res, err, 'Unable to update profile.');
   }
 });
 
-app.post('/api/lesson-progress/toggle', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+app.post('/api/lesson-progress/toggle', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { lessonId, moduleId, completed } = req.body || {};
-    const record = toggleLessonCompletion({
+    const record = await toggleLessonCompletion({
       studentUid: req.user!.uid,
       lessonId: String(lessonId || ''),
       moduleId: String(moduleId || ''),
@@ -318,20 +329,52 @@ app.post('/api/lesson-progress/toggle', requireAuth, (req: AuthenticatedRequest,
   }
 });
 
-app.post('/api/leaderboard/sync-own', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+app.post('/api/lesson-notes', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
   try {
-    const leaderboard = syncOwnLeaderboard(req.user!.uid);
+    const { lessonId, moduleId, title, contentHtml } = req.body || {};
+    const result = await saveLessonNote({
+      studentUid: req.user!.uid,
+      lessonId: String(lessonId || ''),
+      moduleId: String(moduleId || ''),
+      title: typeof title === 'string' ? title : undefined,
+      contentHtml: typeof contentHtml === 'string' ? contentHtml : '',
+    });
+    res.json(result);
+  } catch (err) {
+    sendError(res, err, 'Unable to save lesson notes.');
+  }
+});
+
+app.delete(
+  '/api/lesson-notes/:lessonId',
+  requireAuth,
+  async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const deleted = await deleteLessonNote({
+        studentUid: req.user!.uid,
+        lessonId: String(req.params.lessonId || ''),
+      });
+      res.json({ ok: true, deleted });
+    } catch (err) {
+      sendError(res, err, 'Unable to delete lesson notes.');
+    }
+  }
+);
+
+app.post('/api/leaderboard/sync-own', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const leaderboard = await syncOwnLeaderboard(req.user!.uid);
     res.json({ leaderboard });
   } catch (err) {
     sendError(res, err, 'Unable to sync leaderboard.');
   }
 });
 
-app.post('/api/assignments/:id/submit', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+app.post('/api/assignments/:id/submit', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const profile = getUserProfileByUid(req.user!.uid);
     const { status, fileName, fileUrl, fileType, fileSize, notes } = req.body || {};
-    const submission = submitAssignmentWork({
+    const submission = await submitAssignmentWork({
       assignmentId: req.params.id,
       studentUid: req.user!.uid,
       studentName: profile?.fullName || req.user!.email,
@@ -348,11 +391,11 @@ app.post('/api/assignments/:id/submit', requireAuth, (req: AuthenticatedRequest,
   }
 });
 
-app.post('/api/projects/:id/submit', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+app.post('/api/projects/:id/submit', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const profile = getUserProfileByUid(req.user!.uid);
     const { fileName, fileUrl, fileType, repoOrDashboardUrl, notes } = req.body || {};
-    const submission = submitProjectWork({
+    const submission = await submitProjectWork({
       projectId: req.params.id,
       studentUid: req.user!.uid,
       studentName: profile?.fullName || req.user!.email,
@@ -368,11 +411,11 @@ app.post('/api/projects/:id/submit', requireAuth, (req: AuthenticatedRequest, re
   }
 });
 
-app.post('/api/quizzes/:id/attempt', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+app.post('/api/quizzes/:id/attempt', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const profile = getUserProfileByUid(req.user!.uid);
     const { answers, timeSpentSeconds } = req.body || {};
-    const attempt = submitQuizAttempt({
+    const attempt = await submitQuizAttempt({
       quizId: req.params.id,
       studentUid: req.user!.uid,
       studentName: profile?.fullName || req.user!.email,
@@ -391,9 +434,9 @@ app.put(
   '/api/admin/students/:uid/status',
   requireAuth,
   requireAdmin,
-  (req: AuthenticatedRequest, res: Response) => {
+  async (req: AuthenticatedRequest, res: Response) => {
     try {
-      adminUpdateStudentStatus(req.params.uid, req.body?.internshipStatus);
+      await adminUpdateStudentStatus(req.params.uid, req.body?.internshipStatus);
       res.json({ ok: true });
     } catch (err) {
       sendError(res, err, 'Unable to update student status.');
@@ -405,10 +448,10 @@ app.post(
   '/api/admin/programs',
   requireAuth,
   requireAdmin,
-  (req: AuthenticatedRequest, res: Response) => {
+  async (req: AuthenticatedRequest, res: Response) => {
     try {
       const { id, ...program } = req.body || {};
-      const saved = saveProgram(program, id ? String(id) : undefined);
+      const saved = await saveProgram(program, id ? String(id) : undefined);
       res.json({ program: saved });
     } catch (err) {
       sendError(res, err, 'Unable to save program.');
@@ -420,10 +463,10 @@ app.post(
   '/api/admin/modules',
   requireAuth,
   requireAdmin,
-  (req: AuthenticatedRequest, res: Response) => {
+  async (req: AuthenticatedRequest, res: Response) => {
     try {
       const { id, ...mod } = req.body || {};
-      const savedId = saveModule(mod, id ? String(id) : undefined);
+      const savedId = await saveModule(mod, id ? String(id) : undefined);
       res.json({ id: savedId });
     } catch (err) {
       sendError(res, err, 'Unable to save module.');
@@ -435,9 +478,9 @@ app.delete(
   '/api/admin/modules/:id',
   requireAuth,
   requireAdmin,
-  (req: AuthenticatedRequest, res: Response) => {
+  async (req: AuthenticatedRequest, res: Response) => {
     try {
-      deleteModule(req.params.id);
+      await deleteModule(req.params.id);
       res.json({ ok: true });
     } catch (err) {
       sendError(res, err, 'Unable to delete module.');
@@ -449,10 +492,10 @@ app.post(
   '/api/admin/lessons',
   requireAuth,
   requireAdmin,
-  (req: AuthenticatedRequest, res: Response) => {
+  async (req: AuthenticatedRequest, res: Response) => {
     try {
       const { id, ...les } = req.body || {};
-      const savedId = saveLesson(les, id ? String(id) : undefined);
+      const savedId = await saveLesson(les, id ? String(id) : undefined);
       res.json({ id: savedId });
     } catch (err) {
       sendError(res, err, 'Unable to save lesson.');
@@ -464,9 +507,9 @@ app.delete(
   '/api/admin/lessons/:id',
   requireAuth,
   requireAdmin,
-  (req: AuthenticatedRequest, res: Response) => {
+  async (req: AuthenticatedRequest, res: Response) => {
     try {
-      deleteLesson(req.params.id);
+      await deleteLesson(req.params.id);
       res.json({ ok: true });
     } catch (err) {
       sendError(res, err, 'Unable to delete lesson.');
@@ -478,9 +521,9 @@ app.post(
   '/api/admin/lesson-resources',
   requireAuth,
   requireAdmin,
-  (req: AuthenticatedRequest, res: Response) => {
+  async (req: AuthenticatedRequest, res: Response) => {
     try {
-      const id = createLessonResource(req.body || {});
+      const id = await createLessonResource(req.body || {});
       res.json({ id });
     } catch (err) {
       sendError(res, err, 'Unable to create lesson resource.');
@@ -492,9 +535,9 @@ app.delete(
   '/api/admin/lesson-resources/:id',
   requireAuth,
   requireAdmin,
-  (req: AuthenticatedRequest, res: Response) => {
+  async (req: AuthenticatedRequest, res: Response) => {
     try {
-      deleteLessonResource(req.params.id);
+      await deleteLessonResource(req.params.id);
       res.json({ ok: true });
     } catch (err) {
       sendError(res, err, 'Unable to delete lesson resource.');
@@ -506,10 +549,10 @@ app.post(
   '/api/admin/assignments',
   requireAuth,
   requireAdmin,
-  (req: AuthenticatedRequest, res: Response) => {
+  async (req: AuthenticatedRequest, res: Response) => {
     try {
       const { id, ...asgn } = req.body || {};
-      const savedId = saveAssignment(asgn, id ? String(id) : undefined);
+      const savedId = await saveAssignment(asgn, id ? String(id) : undefined);
       res.json({ id: savedId });
     } catch (err) {
       sendError(res, err, 'Unable to save assignment.');
@@ -521,9 +564,9 @@ app.delete(
   '/api/admin/assignments/:id',
   requireAuth,
   requireAdmin,
-  (req: AuthenticatedRequest, res: Response) => {
+  async (req: AuthenticatedRequest, res: Response) => {
     try {
-      deleteAssignment(req.params.id);
+      await deleteAssignment(req.params.id);
       res.json({ ok: true });
     } catch (err) {
       sendError(res, err, 'Unable to delete assignment.');
@@ -535,9 +578,9 @@ app.post(
   '/api/admin/assignment-files',
   requireAuth,
   requireAdmin,
-  (req: AuthenticatedRequest, res: Response) => {
+  async (req: AuthenticatedRequest, res: Response) => {
     try {
-      const id = createAssignmentFile(req.body || {});
+      const id = await createAssignmentFile(req.body || {});
       res.json({ id });
     } catch (err) {
       sendError(res, err, 'Unable to create assignment file.');
@@ -549,9 +592,9 @@ app.post(
   '/api/admin/evaluations',
   requireAuth,
   requireAdmin,
-  (req: AuthenticatedRequest, res: Response) => {
+  async (req: AuthenticatedRequest, res: Response) => {
     try {
-      adminEvaluateSubmission({
+      await adminEvaluateSubmission({
         ...(req.body || {}),
         evaluatorUid: req.user!.uid,
       });
@@ -566,9 +609,9 @@ app.post(
   '/api/admin/leaderboard/sync',
   requireAuth,
   requireAdmin,
-  (_req: AuthenticatedRequest, res: Response) => {
+  async (_req: AuthenticatedRequest, res: Response) => {
     try {
-      const leaderboard = syncCohortLeaderboard();
+      const leaderboard = await syncCohortLeaderboard();
       res.json({ leaderboard });
     } catch (err) {
       sendError(res, err, 'Unable to sync cohort leaderboard.');
@@ -580,10 +623,10 @@ app.post(
   '/api/admin/projects',
   requireAuth,
   requireAdmin,
-  (req: AuthenticatedRequest, res: Response) => {
+  async (req: AuthenticatedRequest, res: Response) => {
     try {
       const { id, ...proj } = req.body || {};
-      const savedId = saveProject(proj, id ? String(id) : undefined);
+      const savedId = await saveProject(proj, id ? String(id) : undefined);
       res.json({ id: savedId });
     } catch (err) {
       sendError(res, err, 'Unable to save project.');
@@ -595,9 +638,9 @@ app.delete(
   '/api/admin/projects/:id',
   requireAuth,
   requireAdmin,
-  (req: AuthenticatedRequest, res: Response) => {
+  async (req: AuthenticatedRequest, res: Response) => {
     try {
-      deleteProject(req.params.id);
+      await deleteProject(req.params.id);
       res.json({ ok: true });
     } catch (err) {
       sendError(res, err, 'Unable to delete project.');
@@ -609,10 +652,10 @@ app.post(
   '/api/admin/quizzes',
   requireAuth,
   requireAdmin,
-  (req: AuthenticatedRequest, res: Response) => {
+  async (req: AuthenticatedRequest, res: Response) => {
     try {
       const { id, ...quiz } = req.body || {};
-      const savedId = saveQuiz(quiz, id ? String(id) : undefined);
+      const savedId = await saveQuiz(quiz, id ? String(id) : undefined);
       res.json({ id: savedId });
     } catch (err) {
       sendError(res, err, 'Unable to save quiz.');
@@ -624,9 +667,9 @@ app.delete(
   '/api/admin/quizzes/:id',
   requireAuth,
   requireAdmin,
-  (req: AuthenticatedRequest, res: Response) => {
+  async (req: AuthenticatedRequest, res: Response) => {
     try {
-      deleteQuiz(req.params.id);
+      await deleteQuiz(req.params.id);
       res.json({ ok: true });
     } catch (err) {
       sendError(res, err, 'Unable to delete quiz.');
@@ -638,10 +681,10 @@ app.post(
   '/api/admin/quiz-questions',
   requireAuth,
   requireAdmin,
-  (req: AuthenticatedRequest, res: Response) => {
+  async (req: AuthenticatedRequest, res: Response) => {
     try {
       const { id, ...qq } = req.body || {};
-      const savedId = saveQuizQuestion(qq, id ? String(id) : undefined);
+      const savedId = await saveQuizQuestion(qq, id ? String(id) : undefined);
       res.json({ id: savedId });
     } catch (err) {
       sendError(res, err, 'Unable to save quiz question.');
@@ -653,9 +696,9 @@ app.delete(
   '/api/admin/quiz-questions/:id',
   requireAuth,
   requireAdmin,
-  (req: AuthenticatedRequest, res: Response) => {
+  async (req: AuthenticatedRequest, res: Response) => {
     try {
-      deleteQuizQuestion(req.params.id);
+      await deleteQuizQuestion(req.params.id);
       res.json({ ok: true });
     } catch (err) {
       sendError(res, err, 'Unable to delete quiz question.');
@@ -667,10 +710,10 @@ app.post(
   '/api/admin/announcements',
   requireAuth,
   requireAdmin,
-  (req: AuthenticatedRequest, res: Response) => {
+  async (req: AuthenticatedRequest, res: Response) => {
     try {
       const { id, ...ann } = req.body || {};
-      const savedId = saveAnnouncement(
+      const savedId = await saveAnnouncement(
         { ...ann, authorUid: req.user!.uid },
         id ? String(id) : undefined
       );
@@ -685,9 +728,9 @@ app.delete(
   '/api/admin/announcements/:id',
   requireAuth,
   requireAdmin,
-  (req: AuthenticatedRequest, res: Response) => {
+  async (req: AuthenticatedRequest, res: Response) => {
     try {
-      deleteAnnouncement(req.params.id);
+      await deleteAnnouncement(req.params.id);
       res.json({ ok: true });
     } catch (err) {
       sendError(res, err, 'Unable to delete announcement.');
@@ -699,9 +742,9 @@ app.post(
   '/api/admin/certificates/issue',
   requireAuth,
   requireAdmin,
-  (req: AuthenticatedRequest, res: Response) => {
+  async (req: AuthenticatedRequest, res: Response) => {
     try {
-      const certificate = issueCertificate({
+      const certificate = await issueCertificate({
         ...(req.body || {}),
         issuedByUid: req.user!.uid,
       });
@@ -716,9 +759,9 @@ app.put(
   '/api/admin/certificates/:id/status',
   requireAuth,
   requireAdmin,
-  (req: AuthenticatedRequest, res: Response) => {
+  async (req: AuthenticatedRequest, res: Response) => {
     try {
-      updateCertificateStatus(req.params.id, req.body?.status);
+      await updateCertificateStatus(req.params.id, req.body?.status);
       res.json({ ok: true });
     } catch (err) {
       sendError(res, err, 'Unable to update certificate status.');
@@ -730,9 +773,9 @@ app.post(
   '/api/admin/seed',
   requireAuth,
   requireAdmin,
-  (req: AuthenticatedRequest, res: Response) => {
+  async (req: AuthenticatedRequest, res: Response) => {
     try {
-      const result = syncCurriculumFromAdmin(req.user!.uid);
+      const result = await syncCurriculumFromAdmin(req.user!.uid);
       res.json(result);
     } catch (err) {
       sendError(res, err, 'Unable to synchronize curriculum.');
@@ -743,9 +786,12 @@ app.post(
 // --- Server Startup ---
 
 async function startServer() {
+  await initializePortalStore();
+
   const httpServer = http.createServer(app);
 
   if (process.env.NODE_ENV !== 'production') {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: {
         middlewareMode: true,
@@ -755,6 +801,9 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   } else {
+    app.use('/api/*', (_req, res) => {
+      res.status(404).json({ error: 'API route not found' });
+    });
     const distDir = path.resolve(process.cwd(), 'dist');
     app.use(express.static(distDir));
     app.get('*', (_req, res) => {
@@ -763,8 +812,25 @@ async function startServer() {
   }
 
   httpServer.listen(PORT, '0.0.0.0', () => {
-    console.log(`Data Analyst Internship Portal server running on http://localhost:${PORT}`);
+    console.log(
+      `Data Analyst Internship Portal server running on http://0.0.0.0:${PORT} (storage: ${getStorageMode()})`
+    );
   });
+
+  const shutdown = (signal: string) => {
+    console.log(`Received ${signal}, shutting down HTTP server gracefully...`);
+    httpServer.close(async () => {
+      await shutdownPortalStore().catch(() => {});
+      process.exit(0);
+    });
+    setTimeout(() => process.exit(0), 5000).unref();
+  };
+
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
+  process.on('SIGINT', () => shutdown('SIGINT'));
 }
 
-startServer();
+startServer().catch((err) => {
+  console.error('Failed to start Data Analyst Internship Portal server:', err instanceof Error ? err.message : err);
+  process.exit(1);
+});

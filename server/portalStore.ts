@@ -74,13 +74,34 @@ interface PortalDbState {
 const DATA_DIR = path.resolve(process.cwd(), 'data');
 const DB_FILE = path.join(DATA_DIR, 'portal-db.json');
 
-// Ephemeral per-process fallback secret if SESSION_SECRET is not provided in env
-const SESSION_SECRET =
-  process.env.SESSION_SECRET && process.env.SESSION_SECRET.length >= 16
-    ? process.env.SESSION_SECRET
-    : crypto.randomBytes(32).toString('hex');
+const SESSION_SECRET_FILE = path.join(DATA_DIR, '.session-secret');
 
-const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
+function resolveSessionSecret(): string {
+  const envSecret = process.env.SESSION_SECRET?.trim();
+  if (envSecret && envSecret.length >= 16) {
+    return envSecret;
+  }
+  try {
+    if (fs.existsSync(SESSION_SECRET_FILE)) {
+      const persisted = fs.readFileSync(SESSION_SECRET_FILE, 'utf8').trim();
+      if (persisted.length >= 32) {
+        return persisted;
+      }
+    }
+    if (!fs.existsSync(DATA_DIR)) {
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+    }
+    const generated = crypto.randomBytes(32).toString('hex');
+    fs.writeFileSync(SESSION_SECRET_FILE, generated, { encoding: 'utf8', mode: 0o600 });
+    return generated;
+  } catch {
+    return crypto.randomBytes(32).toString('hex');
+  }
+}
+
+const SESSION_SECRET = resolveSessionSecret();
+
+const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 function nowIso(): string {
   return new Date().toISOString();
@@ -187,7 +208,16 @@ export function verifySessionToken(token: string): SessionPayload | null {
     if (Date.now() > parsed.exp) return null;
 
     const db = getDb();
-    const user = db.users.find((u) => u.uid === parsed.uid);
+    let user = db.users.find((u) => u.uid === parsed.uid);
+    if (!user && parsed.uid === 'demo_student_01' && parsed.role === 'student') {
+      const demo = ensureDemoStudentAccount(db);
+      if (demo.changed) persistDb(db);
+      user = demo.user;
+    } else if (!user && parsed.uid === 'demo_admin_01' && parsed.role === 'admin') {
+      const demoAdmin = ensureDemoAdminAccount(db);
+      if (demoAdmin.changed) persistDb(db);
+      user = demoAdmin.user;
+    }
     if (!user || user.role !== parsed.role) return null;
     return parsed;
   } catch {
@@ -715,43 +745,15 @@ function ensureDemoStudentAccount(db: PortalDbState): { user: StoredUser; profil
   return { user, profile, changed };
 }
 
-export function loginAsDemoRole(role: UserRole): {
-  token: string;
-  user: { uid: string; email: string; role: UserRole };
+function ensureDemoAdminAccount(db: PortalDbState): {
+  user: StoredUser;
   profile: UserProfile;
+  changed: boolean;
 } {
-  if (role !== 'student' && role !== 'admin') {
-    throw Object.assign(new Error('Invalid demo role requested.'), { statusCode: 400 });
-  }
-
-  if (process.env.DISABLE_DEMO_LOGIN === 'true') {
-    throw Object.assign(new Error('Demo sign-in is disabled in this environment.'), {
-      statusCode: 403,
-    });
-  }
-
-  const db = getDb();
-  const demoStudent = ensureDemoStudentAccount(db);
-
-  if (role === 'student') {
-    if (demoStudent.changed) {
-      persistDb(db);
-    }
-    return {
-      token: signSessionToken(demoStudent.user),
-      user: {
-        uid: demoStudent.user.uid,
-        email: demoStudent.user.email,
-        role: demoStudent.user.role,
-      },
-      profile: demoStudent.profile,
-    };
-  }
-
   const adminUid = 'demo_admin_01';
   const adminEmail = 'demo.admin@datacraft.academy';
   const now = nowIso();
-  let changed = demoStudent.changed;
+  let changed = false;
 
   let adminUser = db.users.find((u) => u.uid === adminUid);
   if (!adminUser) {
@@ -788,14 +790,51 @@ export function loginAsDemoRole(role: UserRole): {
     changed = true;
   }
 
-  if (changed) {
+  return { user: adminUser, profile: adminProfile, changed };
+}
+
+export function loginAsDemoRole(role: UserRole): {
+  token: string;
+  user: { uid: string; email: string; role: UserRole };
+  profile: UserProfile;
+} {
+  if (role !== 'student' && role !== 'admin') {
+    throw Object.assign(new Error('Invalid demo role requested.'), { statusCode: 400 });
+  }
+
+  if (process.env.DISABLE_DEMO_LOGIN === 'true') {
+    throw Object.assign(new Error('Demo sign-in is disabled in this environment.'), {
+      statusCode: 403,
+    });
+  }
+
+  const db = getDb();
+  const demoStudent = ensureDemoStudentAccount(db);
+
+  if (role === 'student') {
+    if (demoStudent.changed) {
+      persistDb(db);
+    }
+    return {
+      token: signSessionToken(demoStudent.user),
+      user: {
+        uid: demoStudent.user.uid,
+        email: demoStudent.user.email,
+        role: demoStudent.user.role,
+      },
+      profile: demoStudent.profile,
+    };
+  }
+
+  const demoAdmin = ensureDemoAdminAccount(db);
+  if (demoStudent.changed || demoAdmin.changed) {
     persistDb(db);
   }
 
   return {
-    token: signSessionToken(adminUser),
-    user: { uid: adminUser.uid, email: adminUser.email, role: adminUser.role },
-    profile: adminProfile,
+    token: signSessionToken(demoAdmin.user),
+    user: { uid: demoAdmin.user.uid, email: demoAdmin.user.email, role: demoAdmin.user.role },
+    profile: demoAdmin.profile,
   };
 }
 

@@ -1,5 +1,9 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import { apiFetch, setAuthToken } from '../lib/authSession';
+import {
+  apiFetch,
+  registerSessionRecoveryHandler,
+  setAuthToken,
+} from '../lib/authSession';
 import { getUserProfile } from '../lib/portalService';
 import type { UserProfile, UserRole } from '../types/portal';
 
@@ -95,6 +99,42 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setCurrentUser(res.user);
     setProfile(res.profile);
   }, []);
+
+  useEffect(() => {
+    registerSessionRecoveryHandler(async () => {
+      if (
+        currentUser?.uid === 'demo_student_01' ||
+        currentUser?.uid === 'demo_admin_01'
+      ) {
+        try {
+          const role: UserRole =
+            currentUser.uid === 'demo_admin_01' ? 'admin' : 'student';
+          const res = await apiFetch<AuthResponsePayload>('/api/auth/demo-login', {
+            method: 'POST',
+            body: JSON.stringify({ role }),
+          });
+          applySession(res);
+          return res.token;
+        } catch {
+          setAuthToken(null);
+          setCurrentUser(null);
+          setProfile(null);
+          return null;
+        }
+      }
+
+      if (currentUser) {
+        setAuthToken(null);
+        setCurrentUser(null);
+        setProfile(null);
+      }
+      return null;
+    });
+
+    return () => {
+      registerSessionRecoveryHandler(null);
+    };
+  }, [currentUser, applySession]);
 
   const registerStudent = async (data: StudentRegistrationPayload) => {
     setLoadingAction(true);

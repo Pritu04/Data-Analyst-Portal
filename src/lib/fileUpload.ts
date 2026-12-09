@@ -1,4 +1,4 @@
-import { getAuthToken } from './authSession';
+import { apiFetch, getAuthToken } from './authSession';
 import { SAMPLE_DATASETS } from './sampleDatasets';
 
 export interface UploadedFileResult {
@@ -29,21 +29,10 @@ export async function uploadPortalFile(file: File): Promise<UploadedFileResult> 
   const formData = new FormData();
   formData.append('file', file);
 
-  const response = await fetch('/api/files/upload', {
+  return apiFetch<UploadedFileResult>('/api/files/upload', {
     method: 'POST',
-    credentials: 'same-origin',
-    headers: {
-      Authorization: `Bearer ${token}`,
-    },
     body: formData,
   });
-
-  const data = await response.json();
-  if (!response.ok) {
-    throw new Error(data?.error || 'Failed to upload file.');
-  }
-
-  return data as UploadedFileResult;
 }
 
 export async function downloadPortalFile(fileUrl: string, fallbackName: string): Promise<void> {

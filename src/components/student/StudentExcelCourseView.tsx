@@ -542,6 +542,7 @@ export function StudentExcelCourseView({
   const quizStartRef = useRef<number>(Date.now());
 
   // Inline Assignment submission state
+  const [selectedAssignmentId, setSelectedAssignmentId] = useState<string>('');
   const [uploadFile, setUploadFile] = useState<File | null>(null);
   const [assignmentNotes, setAssignmentNotes] = useState('');
   const [submittingAssignment, setSubmittingAssignment] = useState(false);
@@ -630,15 +631,33 @@ export function StudentExcelCourseView({
     [linkedQuiz, quizAttempts]
   );
 
-  // Linked Assignment for active module
-  const linkedAssignment = useMemo(() => {
-    if (!activeModule) return undefined;
+  // All Linked Assignments for active module
+  const moduleAssignments = useMemo(() => {
+    if (!activeModule) return [];
+    const matched = assignments.filter((a) => a.moduleId === activeModule.id);
+    if (matched.length > 0) return matched;
     const expectedId = getAssignmentIdForExcelModule(activeModule.id);
-    return (
-      assignments.find((a) => a.moduleId === activeModule.id) ||
-      assignments.find((a) => a.id === expectedId)
-    );
+    const fallback = assignments.find((a) => a.id === expectedId);
+    return fallback ? [fallback] : [];
   }, [activeModule, assignments]);
+
+  useEffect(() => {
+    if (
+      moduleAssignments.length > 0 &&
+      !moduleAssignments.some((a) => a.id === selectedAssignmentId)
+    ) {
+      setSelectedAssignmentId(moduleAssignments[0].id);
+      setUploadFile(null);
+      setAssignmentNotes('');
+    }
+  }, [moduleAssignments, selectedAssignmentId]);
+
+  const linkedAssignment = useMemo(
+    () =>
+      moduleAssignments.find((a) => a.id === selectedAssignmentId) ||
+      moduleAssignments[0],
+    [moduleAssignments, selectedAssignmentId]
+  );
 
   const linkedAssignmentFiles = useMemo(
     () =>
@@ -1422,6 +1441,41 @@ export function StudentExcelCourseView({
             {/* TAB 4: Module Assignment Submission + Marks + 4 Excel Practical Projects */}
             {activeTab === 'assignment' && (
               <div className="space-y-6">
+                {moduleAssignments.length > 1 && (
+                  <div className="bg-white border border-slate-200 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
+                    <div className="text-xs font-semibold text-slate-700">
+                      Module Assignments ({moduleAssignments.length})
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      {moduleAssignments.map((asgn, idx) => {
+                        const sub = assignmentSubmissions.find((s) => s.assignmentId === asgn.id);
+                        const isActive = linkedAssignment?.id === asgn.id;
+                        return (
+                          <button
+                            key={asgn.id}
+                            type="button"
+                            onClick={() => {
+                              setSelectedAssignmentId(asgn.id);
+                              setUploadFile(null);
+                              setAssignmentNotes(sub?.notes || '');
+                              setErrorMsg('');
+                              setStatusNotice('');
+                            }}
+                            className={`px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors text-left ${
+                              isActive
+                                ? 'bg-indigo-600 text-white border-indigo-600'
+                                : 'bg-slate-50 text-slate-700 border-slate-200 hover:border-slate-300'
+                            }`}
+                          >
+                            Lab {idx + 1}: {asgn.title.replace(/^Excel Assignment \d+:\s*/, '')}
+                            {sub?.status === 'Evaluated' ? ' ✓' : ''}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
                 {linkedAssignment ? (
                   <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
                     <div className="flex flex-wrap items-start justify-between gap-4 pb-4 border-b border-slate-200">

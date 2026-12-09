@@ -217,11 +217,13 @@ function emptyDbState(): PortalDbState {
     certificates: [],
     leaderboard: [],
     meta: {
-      version: 1,
+      version: 4,
       curriculumSeeded: false,
     },
   };
 }
+
+const CURRENT_SEED_VERSION = 4;
 
 let cachedDb: PortalDbState | null = null;
 
@@ -269,6 +271,7 @@ function applySeedCurriculumToState(state: PortalDbState, authorUid = 'system_ad
   upsertById(state.quizQuestions, bundle.quizQuestions);
   upsertById(state.announcements, bundle.announcements);
 
+  state.meta.version = CURRENT_SEED_VERSION;
   state.meta.curriculumSeeded = true;
   state.meta.seededAt = nowIso();
   return bundle;
@@ -286,7 +289,7 @@ function getDb(): PortalDbState {
         ...emptyDbState(),
         ...parsed,
         meta: {
-          version: 1,
+          version: typeof parsed.meta?.version === 'number' ? parsed.meta.version : 1,
           curriculumSeeded: Boolean(parsed.meta?.curriculumSeeded),
           seededAt: parsed.meta?.seededAt,
         },
@@ -297,7 +300,12 @@ function getDb(): PortalDbState {
   }
 
   const state = loaded ?? emptyDbState();
-  if (!state.meta.curriculumSeeded || state.programs.length === 0 || state.modules.length === 0) {
+  if (
+    !state.meta.curriculumSeeded ||
+    state.meta.version < CURRENT_SEED_VERSION ||
+    state.programs.length === 0 ||
+    state.modules.length === 0
+  ) {
     applySeedCurriculumToState(state, 'system_admin');
     persistDb(state);
   }

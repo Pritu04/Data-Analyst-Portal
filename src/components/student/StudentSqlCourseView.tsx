@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
+  Award,
   BookOpen,
   Calendar,
   CheckCircle2,
@@ -10,12 +11,15 @@ import {
   Circle,
   ClipboardCheck,
   Clock,
+  Code2,
   Database,
   Download,
   ExternalLink,
+  Eye,
   FileText,
   FileUp,
   FolderKanban,
+  HelpCircle,
   Play,
   RotateCcw,
   Table2,
@@ -43,6 +47,16 @@ import {
   getAssignmentIdForSqlModule,
   getQuizIdForSqlModule,
 } from '../../lib/sqlCourseData';
+import {
+  SQL_CODING_CHALLENGES,
+  SQL_LAB_PRESETS,
+  SQL_TABLES,
+  SqlChallengeCheckResult,
+  SqlCodingChallenge,
+  SqlTableName,
+  runSqlQuerySimulation,
+  verifySqlChallengeResult,
+} from '../../lib/sqlLabEngine';
 import { downloadPortalFile, uploadPortalFile } from '../../lib/fileUpload';
 import { LessonMarkdownRenderer } from '../ui/LessonMarkdownRenderer';
 import { EmptyState, StatusTag } from '../ui/PortalPrimitives';
@@ -87,989 +101,18 @@ interface StudentSqlCourseViewProps {
 
 type LessonTab = 'tutorial' | 'lab' | 'quiz' | 'assignment';
 type SectionFilter = 'All' | SqlSectionKey;
-type SqlRow = Record<string, string | number | null>;
+type SqlLabMode = 'challenges' | 'sandbox';
 
-const SQL_TABLES: Record<string, SqlRow[]> = {
-  customers: [
-    { customer_id: 1, full_name: 'Aarav Mehta', city: 'Mumbai', segment: 'Enterprise', signup_date: '2025-11-10' },
-    { customer_id: 2, full_name: 'Sophia Chen', city: 'Singapore', segment: 'Enterprise', signup_date: '2025-12-01' },
-    { customer_id: 3, full_name: 'Liam Patel', city: 'Bengaluru', segment: 'Pro', signup_date: '2026-01-12' },
-    { customer_id: 4, full_name: 'Nora Williams', city: 'London', segment: 'Standard', signup_date: '2026-01-20' },
-    { customer_id: 5, full_name: 'Rohan Verma', city: 'Delhi', segment: 'Pro', signup_date: '2026-02-05' },
-  ],
-  products: [
-    { product_id: 101, product_name: 'CloudSuite Pro', category: 'Software', unit_price: 450.0 },
-    { product_id: 102, product_name: 'Analytics Add-On', category: 'Software', unit_price: 240.0 },
-    { product_id: 103, product_name: 'ProMonitor 27', category: 'Hardware', unit_price: 320.0 },
-    { product_id: 104, product_name: 'USB-C Dock', category: 'Accessories', unit_price: 95.0 },
-  ],
-  orders: [
-    { order_id: 501, customer_id: 1, product_id: 101, order_date: '2026-01-15', quantity: 1, order_total: 450.0, status: 'Completed' },
-    { order_id: 502, customer_id: 1, product_id: 102, order_date: '2026-02-18', quantity: 3, order_total: 720.0, status: 'Completed' },
-    { order_id: 503, customer_id: 2, product_id: 101, order_date: '2026-02-25', quantity: 2, order_total: 900.0, status: 'Completed' },
-    { order_id: 504, customer_id: 3, product_id: 103, order_date: '2026-03-04', quantity: 1, order_total: 320.0, status: 'Completed' },
-    { order_id: 505, customer_id: 1, product_id: 104, order_date: '2026-03-19', quantity: 2, order_total: 190.0, status: 'Completed' },
-    { order_id: 506, customer_id: 4, product_id: 102, order_date: '2026-04-02', quantity: 2, order_total: 480.0, status: 'Pending' },
-    { order_id: 507, customer_id: 5, product_id: 103, order_date: '2026-04-08', quantity: 3, order_total: 960.0, status: 'Completed' },
-  ],
-};
+const SOLVED_CHALLENGES_STORAGE_KEY = 'sql_coding_challenges_solved_v1';
 
-interface SqlLabPreset {
-  id: string;
-  label: string;
-  query: string;
-}
-
-const SQL_LAB_PRESETS: Record<string, SqlLabPreset[]> = {
-  sql_mod_01: [
-    {
-      id: 's1_select',
-      label: 'SELECT + Tax Alias',
-      query: `SELECT
-  order_id,
-  customer_id,
-  order_total,
-  order_total * 0.18 AS estimated_tax
-FROM orders
-ORDER BY order_total DESC
-LIMIT 5;`,
-    },
-    {
-      id: 's1_distinct',
-      label: 'DISTINCT Cities',
-      query: `SELECT DISTINCT city, segment
-FROM customers
-ORDER BY city ASC;`,
-    },
-  ],
-  sql_mod_02: [
-    {
-      id: 's2_where',
-      label: 'WHERE + IN + BETWEEN',
-      query: `SELECT order_id, order_date, order_total, status
-FROM orders
-WHERE status = 'Completed'
-  AND order_total >= 400
-  AND order_date BETWEEN '2026-01-01' AND '2026-03-31'
-ORDER BY order_total DESC;`,
-    },
-    {
-      id: 's2_like',
-      label: 'LIKE & COALESCE',
-      query: `SELECT
-  customer_id,
-  full_name,
-  COALESCE(city, 'Unknown') AS clean_city,
-  segment
-FROM customers
-WHERE segment IN ('Enterprise', 'Pro')
-  AND full_name LIKE '%a%';`,
-    },
-  ],
-  sql_mod_03: [
-    {
-      id: 's3_groupby',
-      label: 'GROUP BY + HAVING',
-      query: `SELECT
-  customer_id,
-  COUNT(*) AS order_count,
-  SUM(order_total) AS total_spend,
-  AVG(order_total) AS avg_order_value
-FROM orders
-WHERE status = 'Completed'
-GROUP BY customer_id
-HAVING SUM(order_total) >= 400
-ORDER BY total_spend DESC;`,
-    },
-    {
-      id: 's3_case',
-      label: 'CASE WHEN Tiers',
-      query: `SELECT
-  order_id,
-  order_total,
-  CASE
-    WHEN order_total >= 700 THEN 'VIP Order'
-    WHEN order_total >= 400 THEN 'Mid-Tier'
-    ELSE 'Standard'
-  END AS order_tier
-FROM orders
-ORDER BY order_total DESC;`,
-    },
-  ],
-  sql_mod_04: [
-    {
-      id: 's4_join',
-      label: '3-Table INNER JOIN',
-      query: `SELECT
-  o.order_id,
-  o.order_date,
-  c.full_name,
-  c.city,
-  p.product_name,
-  p.category,
-  o.order_total
-FROM orders o
-INNER JOIN customers c ON o.customer_id = c.customer_id
-INNER JOIN products p ON o.product_id = p.product_id
-ORDER BY o.order_date ASC;`,
-    },
-    {
-      id: 's4_left',
-      label: 'LEFT JOIN Summary',
-      query: `SELECT
-  c.full_name,
-  c.segment,
-  COUNT(o.order_id) AS total_orders,
-  SUM(o.order_total) AS total_spend
-FROM customers c
-LEFT JOIN orders o ON c.customer_id = o.customer_id
-GROUP BY c.full_name, c.segment
-ORDER BY total_spend DESC;`,
-    },
-  ],
-  sql_mod_05: [
-    {
-      id: 's5_cte',
-      label: 'WITH Customer LTV CTE',
-      query: `WITH customer_spend AS (
-  SELECT
-    customer_id,
-    COUNT(*) AS order_count,
-    SUM(order_total) AS lifetime_spend
-  FROM orders
-  WHERE status = 'Completed'
-  GROUP BY customer_id
-)
-SELECT
-  c.full_name,
-  c.segment,
-  cs.order_count,
-  cs.lifetime_spend
-FROM customers c
-INNER JOIN customer_spend cs ON c.customer_id = cs.customer_id
-ORDER BY cs.lifetime_spend DESC;`,
-    },
-    {
-      id: 's5_subquery',
-      label: 'Above Avg Subquery',
-      query: `SELECT order_id, customer_id, order_total
-FROM orders
-WHERE order_total > (
-  SELECT AVG(order_total) FROM orders WHERE status = 'Completed'
-)
-ORDER BY order_total DESC;`,
-    },
-  ],
-  sql_mod_06: [
-    {
-      id: 's6_window_rank',
-      label: 'ROW_NUMBER & DENSE_RANK',
-      query: `SELECT
-  order_id,
-  customer_id,
-  order_date,
-  order_total,
-  ROW_NUMBER() OVER (PARTITION BY customer_id ORDER BY order_date) AS order_seq,
-  DENSE_RANK() OVER (ORDER BY order_total DESC) AS overall_rank
-FROM orders;`,
-    },
-    {
-      id: 's6_running',
-      label: 'Running Customer Spend',
-      query: `SELECT
-  order_id,
-  customer_id,
-  order_date,
-  order_total,
-  SUM(order_total) OVER (PARTITION BY customer_id ORDER BY order_date) AS running_spend
-FROM orders
-ORDER BY customer_id, order_date;`,
-    },
-  ],
-  sql_mod_07: [
-    {
-      id: 's7_qa',
-      label: 'Data QA & Cleaning',
-      query: `SELECT
-  o.order_id,
-  UPPER(TRIM(c.city)) AS normalized_city,
-  o.order_date,
-  o.order_total,
-  o.status
-FROM orders o
-INNER JOIN customers c ON o.customer_id = c.customer_id
-ORDER BY o.order_date ASC;`,
-    },
-  ],
-  sql_mod_08: [
-    {
-      id: 's8_case_study',
-      label: 'Executive LTV Ranking',
-      query: `WITH cust_totals AS (
-  SELECT
-    c.customer_id,
-    c.full_name,
-    c.segment,
-    COUNT(o.order_id) AS completed_orders,
-    SUM(o.order_total) AS lifetime_spend
-  FROM customers c
-  INNER JOIN orders o ON c.customer_id = o.customer_id
-  WHERE o.status = 'Completed'
-  GROUP BY c.customer_id, c.full_name, c.segment
-)
-SELECT
-  full_name,
-  segment,
-  completed_orders,
-  lifetime_spend,
-  DENSE_RANK() OVER (ORDER BY lifetime_spend DESC) AS ltv_rank
-FROM cust_totals
-ORDER BY lifetime_spend DESC;`,
-    },
-  ],
-};
-
-// Lightweight client-side SQL evaluator supporting CTEs, JOINs, WHERE, GROUP BY, HAVING, CASE, Window functions, ORDER BY, LIMIT
-function splitTopLevel(str: string, delimiter = ','): string[] {
-  const parts: string[] = [];
-  let current = '';
-  let depth = 0;
-  let inQuote: string | null = null;
-  for (let i = 0; i < str.length; i++) {
-    const ch = str[i];
-    if (inQuote) {
-      current += ch;
-      if (ch === inQuote && str[i - 1] !== '\\') inQuote = null;
-      continue;
-    }
-    if (ch === "'" || ch === '"') {
-      inQuote = ch;
-      current += ch;
-      continue;
-    }
-    if (ch === '(') depth++;
-    else if (ch === ')') depth = Math.max(0, depth - 1);
-    if (depth === 0 && str.slice(i, i + delimiter.length).toUpperCase() === delimiter.toUpperCase()) {
-      parts.push(current.trim());
-      current = '';
-      i += delimiter.length - 1;
-      continue;
-    }
-    current += ch;
-  }
-  if (current.trim()) parts.push(current.trim());
-  return parts;
-}
-
-function stripOuterParens(s: string): string {
-  const trimmed = s.trim();
-  if (!trimmed.startsWith('(') || !trimmed.endsWith(')')) return trimmed;
-  let depth = 0;
-  let inQuote: string | null = null;
-  for (let i = 0; i < trimmed.length; i++) {
-    const ch = trimmed[i];
-    if (inQuote) {
-      if (ch === inQuote) inQuote = null;
-      continue;
-    }
-    if (ch === "'" || ch === '"') {
-      inQuote = ch;
-      continue;
-    }
-    if (ch === '(') depth++;
-    else if (ch === ')') {
-      depth--;
-      if (depth === 0 && i < trimmed.length - 1) return trimmed;
-    }
-  }
-  return trimmed.slice(1, -1).trim();
-}
-
-function resolveField(row: SqlRow, expr: string): string | number | null {
-  const clean = expr.trim();
-  if (clean in row) return row[clean];
-  if (clean.includes('.')) {
-    const [, col] = clean.split('.');
-    if (clean in row) return row[clean];
-    if (col in row) return row[col];
-  }
-  const lower = clean.toLowerCase();
-  const key = Object.keys(row).find(
-    (k) => k.toLowerCase() === lower || k.toLowerCase().endsWith(`.${lower}`)
-  );
-  return key ? row[key] : null;
-}
-
-function parseLiteralOrCol(token: string, row: SqlRow, ctes: Record<string, SqlRow[]>): string | number | null {
-  const t = token.trim();
-  if (/^NULL$/i.test(t)) return null;
-  if (/^'.*'$/.test(t) || /^".*"$/.test(t)) return t.slice(1, -1);
-  if (/^-?\d+(\.\d+)?$/.test(t)) return Number(t);
-
-  // Subquery scalar like (SELECT AVG(...) FROM ...)
-  if (t.startsWith('(') && t.endsWith(')')) {
-    const inner = stripOuterParens(t);
-    if (/^SELECT\b/i.test(inner)) {
-      const subRes = executeSelectQuery(inner, ctes);
-      const firstRow = subRes.rows[0];
-      if (!firstRow) return null;
-      const firstKey = Object.keys(firstRow)[0];
-      return firstKey ? firstRow[firstKey] : null;
-    }
-  }
-
-  // Functions
-  const fnMatch = t.match(/^([A-Za-z_]+)\(([\s\S]*)\)$/);
-  if (fnMatch) {
-    const fn = fnMatch[1].toUpperCase();
-    const args = splitTopLevel(fnMatch[2], ',');
-    if (fn === 'COALESCE') {
-      for (const a of args) {
-        const val = parseLiteralOrCol(a, row, ctes);
-        if (val !== null && val !== undefined && val !== '') return val;
-      }
-      return null;
-    }
-    if (fn === 'UPPER') return String(parseLiteralOrCol(args[0] || '', row, ctes) ?? '').toUpperCase();
-    if (fn === 'LOWER') return String(parseLiteralOrCol(args[0] || '', row, ctes) ?? '').toLowerCase();
-    if (fn === 'TRIM') return String(parseLiteralOrCol(args[0] || '', row, ctes) ?? '').trim();
-    if (fn === 'ROUND') {
-      const n = Number(parseLiteralOrCol(args[0] || '0', row, ctes) ?? 0);
-      const d = Number(args[1] || 0);
-      const f = Math.pow(10, d);
-      return Math.round(n * f) / f;
-    }
-  }
-
-  // CASE WHEN ... THEN ... ELSE ... END
-  if (/^CASE\b/i.test(t) && /\bEND$/i.test(t)) {
-    const body = t.replace(/^CASE\s+/i, '').replace(/\s+END$/i, '').trim();
-    const elseSplit = body.split(/\s+ELSE\s+/i);
-    const whenPart = elseSplit[0];
-    const elseExpr = elseSplit[1];
-    const whenClauses = whenPart.split(/\s+WHEN\s+/i).filter(Boolean);
-    for (const wc of whenClauses) {
-      const thenSplit = wc.split(/\s+THEN\s+/i);
-      if (thenSplit.length === 2) {
-        if (evaluateCondition(thenSplit[0].trim(), row, ctes)) {
-          return parseLiteralOrCol(thenSplit[1].trim(), row, ctes);
-        }
-      }
-    }
-    return elseExpr ? parseLiteralOrCol(elseExpr.trim(), row, ctes) : null;
-  }
-
-  // Arithmetic (+, -, *, /)
-  const arithParts = splitArithmetic(t);
-  if (arithParts) {
-    const l = Number(parseLiteralOrCol(arithParts.left, row, ctes) ?? 0);
-    const r = Number(parseLiteralOrCol(arithParts.right, row, ctes) ?? 0);
-    if (arithParts.op === '+') return Number((l + r).toFixed(4));
-    if (arithParts.op === '-') return Number((l - r).toFixed(4));
-    if (arithParts.op === '*') return Number((l * r).toFixed(4));
-    if (arithParts.op === '/') return r === 0 ? null : Number((l / r).toFixed(4));
-  }
-
-  return resolveField(row, t);
-}
-
-function splitArithmetic(expr: string): { left: string; op: string; right: string } | null {
-  let depth = 0;
-  let inQuote: string | null = null;
-  for (let i = expr.length - 1; i >= 0; i--) {
-    const ch = expr[i];
-    if (inQuote) {
-      if (ch === inQuote) inQuote = null;
-      continue;
-    }
-    if (ch === "'" || ch === '"') {
-      inQuote = ch;
-      continue;
-    }
-    if (ch === ')') depth++;
-    else if (ch === '(') depth--;
-    if (depth === 0 && (ch === '+' || ch === '-' || ch === '*' || ch === '/') && i > 0) {
-      return {
-        left: expr.slice(0, i).trim(),
-        op: ch,
-        right: expr.slice(i + 1).trim(),
-      };
-    }
-  }
-  return null;
-}
-
-function splitLogicalTopLevel(expr: string, keyword: 'AND' | 'OR'): string[] {
-  const results: string[] = [];
-  let current = '';
-  let depth = 0;
-  let inQuote: string | null = null;
-  let betweenLock = false;
-
-  const upper = expr.toUpperCase();
-  for (let i = 0; i < expr.length; i++) {
-    const ch = expr[i];
-    if (inQuote) {
-      current += ch;
-      if (ch === inQuote) inQuote = null;
-      continue;
-    }
-    if (ch === "'" || ch === '"') {
-      inQuote = ch;
-      current += ch;
-      continue;
-    }
-    if (ch === '(') depth++;
-    else if (ch === ')') depth = Math.max(0, depth - 1);
-
-    if (depth === 0) {
-      if (/^\s+BETWEEN\s+/i.test(expr.slice(i))) {
-        betweenLock = true;
-      }
-      const pattern = new RegExp(`^\\s+${keyword}\\s+`, 'i');
-      const m = expr.slice(i).match(pattern);
-      if (m) {
-        if (keyword === 'AND' && betweenLock) {
-          betweenLock = false;
-        } else {
-          results.push(current.trim());
-          current = '';
-          i += m[0].length - 1;
-          continue;
-        }
-      }
-    }
-    current += ch;
-    void upper;
-  }
-  if (current.trim()) results.push(current.trim());
-  return results;
-}
-
-function evaluateCondition(condStr: string, row: SqlRow, ctes: Record<string, SqlRow[]>): boolean {
-  const s = stripOuterParens(condStr);
-  if (!s) return true;
-
-  const orParts = splitLogicalTopLevel(s, 'OR');
-  if (orParts.length > 1) {
-    return orParts.some((p) => evaluateCondition(p, row, ctes));
-  }
-
-  const andParts = splitLogicalTopLevel(s, 'AND');
-  if (andParts.length > 1) {
-    return andParts.every((p) => evaluateCondition(p, row, ctes));
-  }
-
-  const isNullMatch = s.match(/^(.+?)\s+IS\s+(NOT\s+)?NULL$/i);
-  if (isNullMatch) {
-    const v = parseLiteralOrCol(isNullMatch[1], row, ctes);
-    const isNull = v === null || v === undefined || v === '';
-    return isNullMatch[2] ? !isNull : isNull;
-  }
-
-  const betweenMatch = s.match(/^(.+?)\s+BETWEEN\s+(.+?)\s+AND\s+(.+)$/i);
-  if (betweenMatch) {
-    const v = parseLiteralOrCol(betweenMatch[1], row, ctes);
-    const lo = parseLiteralOrCol(betweenMatch[2], row, ctes);
-    const hi = parseLiteralOrCol(betweenMatch[3], row, ctes);
-    if (v === null || lo === null || hi === null) return false;
-    return v >= lo && v <= hi;
-  }
-
-  const inMatch = s.match(/^(.+?)\s+(NOT\s+)?IN\s*\(([\s\S]+)\)$/i);
-  if (inMatch) {
-    const v = parseLiteralOrCol(inMatch[1], row, ctes);
-    const items = splitTopLevel(inMatch[3], ',').map((x) => parseLiteralOrCol(x, row, ctes));
-    const found = items.some((it) => String(it).toLowerCase() === String(v).toLowerCase());
-    return inMatch[2] ? !found : found;
-  }
-
-  const likeMatch = s.match(/^(.+?)\s+(NOT\s+)?LIKE\s+(.+)$/i);
-  if (likeMatch) {
-    const lhs = String(parseLiteralOrCol(likeMatch[1], row, ctes) ?? '');
-    const pat = String(parseLiteralOrCol(likeMatch[3], row, ctes) ?? '');
-    const regexStr =
-      '^' +
-      pat
-        .replace(/[.+^${}()|[\]\\]/g, '\\$&')
-        .replace(/%/g, '.*')
-        .replace(/_/g, '.') +
-      '$';
-    const ok = new RegExp(regexStr, 'i').test(lhs);
-    return likeMatch[2] ? !ok : ok;
-  }
-
-  const cmpMatch = s.match(/^(.+?)\s*(<>|!=|>=|<=|=|>|<)\s*(.+)$/);
-  if (cmpMatch) {
-    const lhs = parseLiteralOrCol(cmpMatch[1], row, ctes);
-    const op = cmpMatch[2];
-    const rhs = parseLiteralOrCol(cmpMatch[3], row, ctes);
-    if (lhs === null || rhs === null) return false;
-    const ln = Number(lhs);
-    const rn = Number(rhs);
-    const bothNum = !Number.isNaN(ln) && !Number.isNaN(rn) && lhs !== '' && rhs !== '';
-    const a = bothNum ? ln : String(lhs).toLowerCase();
-    const b = bothNum ? rn : String(rhs).toLowerCase();
-    if (op === '=') return a === b;
-    if (op === '!=' || op === '<>') return a !== b;
-    if (op === '>') return a > b;
-    if (op === '>=') return a >= b;
-    if (op === '<') return a < b;
-    if (op === '<=') return a <= b;
-  }
-
-  return false;
-}
-
-function evalAggregate(expr: string, groupRows: SqlRow[], ctes: Record<string, SqlRow[]>): string | number | null {
-  const m = expr.trim().match(/^(COUNT|SUM|AVG|MIN|MAX)\(\s*(DISTINCT\s+)?([\s\S]+?)\s*\)$/i);
-  if (!m) return parseLiteralOrCol(expr, groupRows[0] || {}, ctes);
-  const fn = m[1].toUpperCase();
-  const isDistinct = Boolean(m[2]);
-  const arg = m[3].trim();
-
-  if (fn === 'COUNT' && arg === '*') return groupRows.length;
-
-  const vals = groupRows
-    .map((r) => parseLiteralOrCol(arg, r, ctes))
-    .filter((v): v is string | number => v !== null && v !== undefined && v !== '');
-
-  const targetVals = isDistinct ? Array.from(new Set(vals.map(String))) : vals;
-  if (fn === 'COUNT') return targetVals.length;
-  const nums = vals.map(Number).filter((n) => !Number.isNaN(n));
-  if (nums.length === 0) return 0;
-  if (fn === 'SUM') return Number(nums.reduce((a, b) => a + b, 0).toFixed(2));
-  if (fn === 'AVG') return Number((nums.reduce((a, b) => a + b, 0) / nums.length).toFixed(2));
-  if (fn === 'MIN') return Math.min(...nums);
-  if (fn === 'MAX') return Math.max(...nums);
-  return null;
-}
-
-function hasAggregate(expr: string): boolean {
-  if (/\bOVER\s*\(/i.test(expr)) return false;
-  return /\b(COUNT|SUM|AVG|MIN|MAX)\s*\(/i.test(expr);
-}
-
-function extractClauseIndices(sql: string) {
-  const keywords = ['FROM', 'WHERE', 'GROUP BY', 'HAVING', 'ORDER BY', 'LIMIT'] as const;
-  const found: { kw: string; idx: number }[] = [];
-  let depth = 0;
-  let inQuote: string | null = null;
-  for (let i = 0; i < sql.length; i++) {
-    const ch = sql[i];
-    if (inQuote) {
-      if (ch === inQuote) inQuote = null;
-      continue;
-    }
-    if (ch === "'" || ch === '"') {
-      inQuote = ch;
-      continue;
-    }
-    if (ch === '(') depth++;
-    else if (ch === ')') depth = Math.max(0, depth - 1);
-    if (depth !== 0) continue;
-
-    for (const kw of keywords) {
-      const sub = sql.slice(i);
-      const regex = new RegExp(`^${kw.replace(' ', '\\s+')}\\b`, 'i');
-      if (regex.test(sub) && (i === 0 || /[\s)]/.test(sql[i - 1]))) {
-        found.push({ kw, idx: i });
-        break;
-      }
-    }
-  }
-  return found;
-}
-
-function executeSelectQuery(
-  rawSql: string,
-  ctes: Record<string, SqlRow[]>
-): { headers: string[]; rows: SqlRow[] } {
-  const sql = rawSql.trim().replace(/;+$/, '').trim();
-  if (!/^SELECT\b/i.test(sql)) {
-    throw new Error('Only SELECT / WITH CTE / CREATE VIEW queries are supported in this lab.');
-  }
-
-  const clauses = extractClauseIndices(sql);
-  const getSection = (kw: string): string => {
-    const pos = clauses.findIndex((c) => c.kw === kw);
-    if (pos === -1) return '';
-    const start = clauses[pos].idx + kw.length;
-    const end = pos + 1 < clauses.length ? clauses[pos + 1].idx : sql.length;
-    return sql.slice(start, end).trim();
-  };
-
-  const firstClauseIdx = clauses.length > 0 ? clauses[0].idx : sql.length;
-  let selectPart = sql.slice(6, firstClauseIdx).trim();
-  let isDistinct = false;
-  if (/^DISTINCT\b/i.test(selectPart)) {
-    isDistinct = true;
-    selectPart = selectPart.slice(8).trim();
-  }
-
-  const fromPart = getSection('FROM');
-  if (!fromPart) throw new Error('Missing FROM clause.');
-
-  const getTableRows = (name: string): SqlRow[] => {
-    const lower = name.toLowerCase();
-    if (ctes[lower]) return ctes[lower];
-    if (SQL_TABLES[lower]) return SQL_TABLES[lower];
-    throw new Error(`Unknown table or CTE "${name}". Available tables: customers, products, orders.`);
-  };
-
-  // Parse FROM + JOINs
-  const joinTokens = fromPart.split(/\s+(?=(?:INNER\s+JOIN|LEFT\s+JOIN|JOIN)\b)/i);
-  const baseMatch = joinTokens[0].trim().match(/^([A-Za-z_][A-Za-z0-9_]*)(?:\s+(?:AS\s+)?([A-Za-z_][A-Za-z0-9_]*))?$/i);
-  if (!baseMatch) throw new Error('Invalid FROM table reference.');
-  const baseTableName = baseMatch[1];
-  const baseAlias = baseMatch[2] || baseTableName;
-
-  let workingRows: SqlRow[] = getTableRows(baseTableName).map((r) => {
-    const prefixed: SqlRow = { ...r };
-    for (const [k, v] of Object.entries(r)) {
-      prefixed[`${baseAlias}.${k}`] = v;
-    }
-    return prefixed;
-  });
-
-  for (let j = 1; j < joinTokens.length; j++) {
-    const jm = joinTokens[j]
-      .trim()
-      .match(/^(INNER\s+JOIN|LEFT\s+JOIN|JOIN)\s+([A-Za-z_][A-Za-z0-9_]*)(?:\s+(?:AS\s+)?([A-Za-z_][A-Za-z0-9_]*))?\s+ON\s+([\s\S]+)$/i);
-    if (!jm) throw new Error(`Invalid JOIN syntax near: ${joinTokens[j]}`);
-    const isLeft = /^LEFT/i.test(jm[1]);
-    const rightTable = jm[2];
-    const rightAlias = jm[3] || rightTable;
-    const onExpr = jm[4].trim();
-    const rightRows = getTableRows(rightTable);
-    const rightCols = Object.keys(rightRows[0] || {});
-
-    const nextRows: SqlRow[] = [];
-    for (const lr of workingRows) {
-      let matched = false;
-      for (const rr of rightRows) {
-        const combined: SqlRow = { ...lr };
-        for (const [k, v] of Object.entries(rr)) {
-          if (!(k in combined)) combined[k] = v;
-          combined[`${rightAlias}.${k}`] = v;
-        }
-        if (evaluateCondition(onExpr, combined, ctes)) {
-          matched = true;
-          nextRows.push(combined);
-        }
-      }
-      if (isLeft && !matched) {
-        const padded: SqlRow = { ...lr };
-        for (const col of rightCols) {
-          if (!(col in padded)) padded[col] = null;
-          padded[`${rightAlias}.${col}`] = null;
-        }
-        nextRows.push(padded);
-      }
-    }
-    workingRows = nextRows;
-  }
-
-  // WHERE
-  const wherePart = getSection('WHERE');
-  if (wherePart) {
-    workingRows = workingRows.filter((r) => evaluateCondition(wherePart, r, ctes));
-  }
-
-  // GROUP BY & Aggregates
-  const groupPart = getSection('GROUP BY');
-  const havingPart = getSection('HAVING');
-  const selectColsRaw = splitTopLevel(selectPart, ',');
-  const usesAggregates = Boolean(groupPart) || selectColsRaw.some((c) => hasAggregate(c));
-
-  const parsedCols = selectColsRaw.map((raw) => {
-    const asMatch = raw.match(/^([\s\S]+?)\s+AS\s+([A-Za-z_][A-Za-z0-9_]*|"[^"]+")$/i);
-    if (asMatch) {
-      return {
-        expr: asMatch[1].trim(),
-        alias: asMatch[2].replace(/^"|"$/g, ''),
-      };
-    }
-    const bare = raw.trim();
-    const fallbackName = bare.includes('.') ? bare.split('.').pop() || bare : bare;
-    return { expr: bare, alias: fallbackName };
-  });
-
-  let outputRows: SqlRow[] = [];
-
-  if (usesAggregates) {
-    const groupKeys = groupPart ? splitTopLevel(groupPart, ',') : [];
-    const groups = new Map<string, SqlRow[]>();
-    if (groupKeys.length === 0) {
-      groups.set('__all__', workingRows);
-    } else {
-      for (const r of workingRows) {
-        const keyVal = groupKeys.map((gk) => String(parseLiteralOrCol(gk, r, ctes) ?? 'NULL')).join('||');
-        const list = groups.get(keyVal) || [];
-        list.push(r);
-        groups.set(keyVal, list);
-      }
-    }
-
-    for (const grpRows of groups.values()) {
-      if (grpRows.length === 0) continue;
-      if (havingPart) {
-        const ok = evaluateHaving(havingPart, grpRows, ctes);
-        if (!ok) continue;
-      }
-      const out: SqlRow = {};
-      for (const col of parsedCols) {
-        if (col.expr === '*') {
-          Object.assign(out, grpRows[0]);
-        } else {
-          out[col.alias] = evalAggregate(col.expr, grpRows, ctes);
-        }
-      }
-      outputRows.push(out);
-    }
-  } else {
-    // Window functions pre-pass
-    const windowCols = parsedCols.filter((c) => /\bOVER\s*\(/i.test(c.expr));
-    const windowValues = new Map<string, (string | number | null)[]>();
-
-    for (const wc of windowCols) {
-      const wm = wc.expr.match(/^([A-Za-z_]+)\(([\s\S]*?)\)\s+OVER\s*\(([\s\S]*)\)$/i);
-      if (!wm) continue;
-      const wFn = wm[1].toUpperCase();
-      const wArg = wm[2].trim();
-      const overSpec = wm[3].trim();
-      const partMatch = overSpec.match(/PARTITION\s+BY\s+([\s\S]+?)(?=\s+ORDER\s+BY|$)/i);
-      const ordMatch = overSpec.match(/ORDER\s+BY\s+([\s\S]+)$/i);
-
-      const partKeys = partMatch ? splitTopLevel(partMatch[1], ',') : [];
-      const ordSpecs = ordMatch
-        ? splitTopLevel(ordMatch[1], ',').map((o) => {
-            const m = o.trim().match(/^(.+?)\s+(ASC|DESC)$/i);
-            return m ? { expr: m[1].trim(), desc: m[2].toUpperCase() === 'DESC' } : { expr: o.trim(), desc: false };
-          })
-        : [];
-
-      const indexed = workingRows.map((r, idx) => ({ r, idx }));
-      const partitions = new Map<string, { r: SqlRow; idx: number }[]>();
-      for (const item of indexed) {
-        const pk = partKeys.length
-          ? partKeys.map((k) => String(parseLiteralOrCol(k, item.r, ctes) ?? '')).join('||')
-          : '__all__';
-        const list = partitions.get(pk) || [];
-        list.push(item);
-        partitions.set(pk, list);
-      }
-
-      const computedArr: (string | number | null)[] = new Array(workingRows.length).fill(null);
-
-      for (const items of partitions.values()) {
-        items.sort((a, b) => {
-          for (const os of ordSpecs) {
-            const va = parseLiteralOrCol(os.expr, a.r, ctes);
-            const vb = parseLiteralOrCol(os.expr, b.r, ctes);
-            if (va === vb) continue;
-            if (va === null) return 1;
-            if (vb === null) return -1;
-            const cmp = va < vb ? -1 : 1;
-            return os.desc ? -cmp : cmp;
-          }
-          return 0;
-        });
-
-        let running = 0;
-        let lastKey = '';
-        let lastRank = 0;
-        let denseRank = 0;
-
-        items.forEach((item, pos) => {
-          const ordValKey = ordSpecs
-            .map((os) => String(parseLiteralOrCol(os.expr, item.r, ctes) ?? ''))
-            .join('|');
-
-          if (wFn === 'ROW_NUMBER') {
-            computedArr[item.idx] = pos + 1;
-          } else if (wFn === 'RANK') {
-            if (pos === 0 || ordValKey !== lastKey) lastRank = pos + 1;
-            lastKey = ordValKey;
-            computedArr[item.idx] = lastRank;
-          } else if (wFn === 'DENSE_RANK') {
-            if (pos === 0 || ordValKey !== lastKey) denseRank += 1;
-            lastKey = ordValKey;
-            computedArr[item.idx] = denseRank;
-          } else if (wFn === 'SUM') {
-            running += Number(parseLiteralOrCol(wArg, item.r, ctes) ?? 0);
-            computedArr[item.idx] = Number(running.toFixed(2));
-          } else if (wFn === 'LAG') {
-            computedArr[item.idx] = pos === 0 ? null : parseLiteralOrCol(wArg, items[pos - 1].r, ctes);
-          }
-        });
-      }
-      windowValues.set(wc.alias, computedArr);
-    }
-
-    outputRows = workingRows.map((row, rowIdx) => {
-      const out: SqlRow = {};
-      for (const col of parsedCols) {
-        if (col.expr === '*') {
-          for (const [k, v] of Object.entries(row)) {
-            if (!k.includes('.')) out[k] = v;
-          }
-        } else if (windowValues.has(col.alias)) {
-          out[col.alias] = windowValues.get(col.alias)![rowIdx];
-        } else {
-          out[col.alias] = parseLiteralOrCol(col.expr, row, ctes);
-        }
-      }
-      return out;
-    });
-  }
-
-  // DISTINCT
-  if (isDistinct) {
-    const seen = new Set<string>();
-    outputRows = outputRows.filter((r) => {
-      const sig = JSON.stringify(r);
-      if (seen.has(sig)) return false;
-      seen.add(sig);
-      return true;
-    });
-  }
-
-  // ORDER BY
-  const orderPart = getSection('ORDER BY');
-  if (orderPart) {
-    const ordSpecs = splitTopLevel(orderPart, ',').map((o) => {
-      const m = o.trim().match(/^(.+?)\s+(ASC|DESC)$/i);
-      return m ? { expr: m[1].trim(), desc: m[2].toUpperCase() === 'DESC' } : { expr: o.trim(), desc: false };
-    });
-    outputRows.sort((a, b) => {
-      for (const os of ordSpecs) {
-        const va = resolveField(a, os.expr) ?? parseLiteralOrCol(os.expr, a, ctes);
-        const vb = resolveField(b, os.expr) ?? parseLiteralOrCol(os.expr, b, ctes);
-        if (va === vb) continue;
-        if (va === null) return 1;
-        if (vb === null) return -1;
-        const cmp = va < vb ? -1 : 1;
-        return os.desc ? -cmp : cmp;
-      }
-      return 0;
-    });
-  }
-
-  // LIMIT
-  const limitPart = getSection('LIMIT');
-  if (limitPart) {
-    const lim = parseInt(limitPart, 10);
-    if (!Number.isNaN(lim) && lim >= 0) {
-      outputRows = outputRows.slice(0, lim);
-    }
-  }
-
-  const headers =
-    parsedCols.some((c) => c.expr === '*') && outputRows[0]
-      ? Object.keys(outputRows[0])
-      : parsedCols.map((c) => c.alias);
-
-  return { headers, rows: outputRows };
-}
-
-function evaluateHaving(havingStr: string, grpRows: SqlRow[], ctes: Record<string, SqlRow[]>): boolean {
-  const cmp = havingStr.trim().match(/^(.+?)\s*(>=|<=|<>|!=|=|>|<)\s*(.+)$/);
-  if (!cmp) return true;
-  const lhs = Number(evalAggregate(cmp[1], grpRows, ctes) ?? 0);
-  const rhs = Number(parseLiteralOrCol(cmp[3], grpRows[0] || {}, ctes) ?? 0);
-  const op = cmp[2];
-  if (op === '>=') return lhs >= rhs;
-  if (op === '<=') return lhs <= rhs;
-  if (op === '>') return lhs > rhs;
-  if (op === '<') return lhs < rhs;
-  if (op === '=') return lhs === rhs;
-  if (op === '!=' || op === '<>') return lhs !== rhs;
-  return true;
-}
-
-function runSqlQuerySimulation(rawInput: string): {
-  status: 'ok' | 'error';
-  message: string;
-  headers?: string[];
-  rows?: SqlRow[];
-} {
-  const cleaned = rawInput
-    .split('\n')
-    .filter((line) => !line.trim().startsWith('--'))
-    .join('\n')
-    .trim();
-
-  if (!cleaned) {
-    return { status: 'error', message: 'SQL editor is empty. Enter a SELECT or WITH query.' };
-  }
-
+function loadSolvedChallengeIds(): string[] {
   try {
-    let queryBody = cleaned;
-    let viewNotice = '';
-
-    const viewMatch = queryBody.match(/^CREATE\s+(?:OR\s+REPLACE\s+)?VIEW\s+([A-Za-z_][A-Za-z0-9_]*)\s+AS\s+([\s\S]+)$/i);
-    if (viewMatch) {
-      viewNotice = `View "${viewMatch[1]}" compiled · `;
-      queryBody = viewMatch[2].trim();
-    }
-
-    const ctes: Record<string, SqlRow[]> = {};
-    if (/^WITH\b/i.test(queryBody)) {
-      let rest = queryBody.slice(4).trim();
-      while (true) {
-        const cteHead = rest.match(/^([A-Za-z_][A-Za-z0-9_]*)\s+AS\s*\(/i);
-        if (!cteHead) break;
-        const cteName = cteHead[1].toLowerCase();
-        const openIdx = rest.indexOf('(');
-        let depth = 0;
-        let closeIdx = -1;
-        let inQ: string | null = null;
-        for (let i = openIdx; i < rest.length; i++) {
-          const ch = rest[i];
-          if (inQ) {
-            if (ch === inQ) inQ = null;
-            continue;
-          }
-          if (ch === "'" || ch === '"') {
-            inQ = ch;
-            continue;
-          }
-          if (ch === '(') depth++;
-          else if (ch === ')') {
-            depth--;
-            if (depth === 0) {
-              closeIdx = i;
-              break;
-            }
-          }
-        }
-        if (closeIdx === -1) throw new Error('Unclosed parenthesis in WITH CTE block.');
-        const cteSql = rest.slice(openIdx + 1, closeIdx).trim();
-        const cteResult = executeSelectQuery(cteSql, ctes);
-        ctes[cteName] = cteResult.rows;
-        rest = rest.slice(closeIdx + 1).trim();
-        if (rest.startsWith(',')) {
-          rest = rest.slice(1).trim();
-        } else {
-          break;
-        }
-      }
-      queryBody = rest;
-    }
-
-    const res = executeSelectQuery(queryBody, ctes);
-    return {
-      status: 'ok',
-      message: `${viewNotice}Query executed successfully · ${res.rows.length} row(s) returned.`,
-      headers: res.headers,
-      rows: res.rows,
-    };
-  } catch (err) {
-    return {
-      status: 'error',
-      message: err instanceof Error ? err.message : 'Unable to execute SQL query.',
-    };
+    const raw = window.localStorage.getItem(SOLVED_CHALLENGES_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : [];
+  } catch {
+    return [];
   }
 }
 
@@ -1110,12 +153,23 @@ export function StudentSqlCourseView({
   const [togglingId, setTogglingId] = useState<string | null>(null);
   const [actionError, setActionError] = useState('');
 
-  // SQL Runner state
-  const [sqlInput, setSqlInput] = useState(SQL_LAB_PRESETS.sql_mod_01[0].query);
+  // SQL Runner & Interactive Challenges state
+  const [labMode, setLabMode] = useState<SqlLabMode>('challenges');
+  const [solvedChallengeIds, setSolvedChallengeIds] = useState<string[]>(() =>
+    loadSolvedChallengeIds()
+  );
+  const [activeChallengeId, setActiveChallengeId] = useState<string>(
+    SQL_CODING_CHALLENGES[0]?.id || 'sql_ch_01'
+  );
+  const [showChallengeHint, setShowChallengeHint] = useState(false);
+  const [challengeCheck, setChallengeCheck] = useState<SqlChallengeCheckResult | null>(null);
+  const [sqlInput, setSqlInput] = useState(
+    SQL_CODING_CHALLENGES[0]?.starterQuery || SQL_LAB_PRESETS.sql_mod_01[0].query
+  );
   const [sqlResult, setSqlResult] = useState(() =>
     runSqlQuerySimulation(SQL_LAB_PRESETS.sql_mod_01[0].query)
   );
-  const [previewTable, setPreviewTable] = useState<'customers' | 'orders' | 'products'>('orders');
+  const [previewTable, setPreviewTable] = useState<SqlTableName>('orders');
 
   // Quiz state
   const [quizStarted, setQuizStarted] = useState(false);
@@ -1126,6 +180,7 @@ export function StudentSqlCourseView({
   const timerRef = useRef<number | null>(null);
 
   // Assignment state
+  const [selectedAssignmentId, setSelectedAssignmentId] = useState<string>('');
   const [file, setFile] = useState<File | null>(null);
   const [notes, setNotes] = useState('');
   const [uploadingAssignment, setUploadingAssignment] = useState(false);
@@ -1218,14 +273,23 @@ export function StudentSqlCourseView({
     return [...linkedQuizAttempts].sort((a, b) => b.percentage - a.percentage)[0];
   }, [linkedQuizAttempts]);
 
-  const linkedAssignment = useMemo(() => {
-    if (!activeModule) return undefined;
+  const moduleAssignments = useMemo(() => {
+    if (!activeModule) return [];
     const expectedId = getAssignmentIdForSqlModule(activeModule.id);
-    return (
-      assignments.find((a) => a.id === expectedId) ||
-      assignments.find((a) => a.moduleId === activeModule.id)
-    );
+    const list = assignments.filter((a) => a.moduleId === activeModule.id);
+    return [...list].sort((a, b) => {
+      if (a.id === expectedId) return -1;
+      if (b.id === expectedId) return 1;
+      return a.id.localeCompare(b.id);
+    });
   }, [activeModule, assignments]);
+
+  const linkedAssignment = useMemo(() => {
+    if (moduleAssignments.length === 0) return undefined;
+    return (
+      moduleAssignments.find((a) => a.id === selectedAssignmentId) || moduleAssignments[0]
+    );
+  }, [moduleAssignments, selectedAssignmentId]);
 
   const linkedAssignmentFiles = useMemo(
     () =>
@@ -1266,20 +330,43 @@ export function StudentSqlCourseView({
     [activeModule]
   );
 
+  const moduleChallenges = useMemo(
+    () =>
+      SQL_CODING_CHALLENGES.filter(
+        (ch) => ch.moduleId === (activeModule?.id || 'sql_mod_01')
+      ),
+    [activeModule]
+  );
+
+  const activeChallenge: SqlCodingChallenge | undefined = useMemo(
+    () => moduleChallenges.find((ch) => ch.id === activeChallengeId) || moduleChallenges[0],
+    [moduleChallenges, activeChallengeId]
+  );
+
   useEffect(() => {
     setSelectedLessonId('');
+    setSelectedAssignmentId('');
     setQuizStarted(false);
     setAnswers({});
     setJustSubmittedQuizId(null);
     setAsgnNotice('');
     setNotes('');
     setFile(null);
-    const firstPreset = presets[0];
-    if (firstPreset) {
-      setSqlInput(firstPreset.query);
-      setSqlResult(runSqlQuerySimulation(firstPreset.query));
+    setShowChallengeHint(false);
+    setChallengeCheck(null);
+    const firstChallenge = moduleChallenges[0];
+    if (labMode === 'challenges' && firstChallenge) {
+      setActiveChallengeId(firstChallenge.id);
+      setSqlInput(firstChallenge.starterQuery);
+      setSqlResult(runSqlQuerySimulation(firstChallenge.starterQuery));
+    } else {
+      const firstPreset = presets[0];
+      if (firstPreset) {
+        setSqlInput(firstPreset.query);
+        setSqlResult(runSqlQuerySimulation(firstPreset.query));
+      }
     }
-  }, [activeModule?.id, presets]);
+  }, [activeModule?.id]);
 
   useEffect(() => {
     if (!quizStarted || !linkedQuiz) return;
@@ -1412,6 +499,34 @@ export function StudentSqlCourseView({
     }
   };
 
+  const handleSelectChallenge = (challenge: SqlCodingChallenge) => {
+    setLabMode('challenges');
+    setActiveChallengeId(challenge.id);
+    setShowChallengeHint(false);
+    setChallengeCheck(null);
+    setSqlInput(challenge.starterQuery);
+    setSqlResult(runSqlQuerySimulation(challenge.starterQuery));
+  };
+
+  const handleCheckChallenge = () => {
+    if (!activeChallenge) {
+      setSqlResult(runSqlQuerySimulation(sqlInput));
+      return;
+    }
+    const result = verifySqlChallengeResult(activeChallenge, sqlInput);
+    setChallengeCheck(result);
+    setSqlResult(result.execution);
+    if (result.passed && !solvedChallengeIds.includes(activeChallenge.id)) {
+      const next = [...solvedChallengeIds, activeChallenge.id];
+      setSolvedChallengeIds(next);
+      try {
+        window.localStorage.setItem(SOLVED_CHALLENGES_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // ignore storage quota errors
+      }
+    }
+  };
+
   if (sqlModules.length === 0) {
     return (
       <EmptyState
@@ -1500,11 +615,17 @@ export function StudentSqlCourseView({
             </div>
           </div>
 
-          <div className="flex items-center justify-start md:justify-end gap-2">
-            <Calendar className="w-4 h-4 text-slate-400" />
-            <span className="text-xs text-slate-600">
-              Pace: <strong className="text-slate-900">~4 modules / week</strong>
+          <div className="flex flex-wrap items-center justify-start md:justify-end gap-3">
+            <span className="inline-flex items-center gap-1.5 text-xs text-slate-700 bg-indigo-50 border border-indigo-200 px-2.5 py-1 rounded-md font-mono font-medium">
+              <Award className="w-3.5 h-3.5 text-indigo-600" />
+              {solvedChallengeIds.length}/{SQL_CODING_CHALLENGES.length} Challenges
             </span>
+            <div className="flex items-center gap-1.5">
+              <Calendar className="w-4 h-4 text-slate-400" />
+              <span className="text-xs text-slate-600">
+                Pace: <strong className="text-slate-900">~4 modules / week</strong>
+              </span>
+            </div>
           </div>
         </div>
       </section>
@@ -1769,21 +890,155 @@ export function StudentSqlCourseView({
                 </div>
               )}
 
-              {/* TAB 2: INTERACTIVE SQL RUNNER */}
+              {/* TAB 2: INTERACTIVE SQL RUNNER & CODING CHALLENGES */}
               {activeTab === 'lab' && (
                 <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
                       <h4 className="text-base font-bold text-slate-900 flex items-center gap-2">
                         <Terminal className="w-4 h-4 text-indigo-600" />
-                        Interactive SQL Query Console
+                        Interactive SQL Query Console &amp; Coding Challenges
                       </h4>
                       <p className="text-xs text-slate-500 mt-0.5">
-                        Preloaded tables: <span className="font-mono">customers</span> (5 rows),{' '}
-                        <span className="font-mono">orders</span> (7 rows),{' '}
-                        <span className="font-mono">products</span> (4 rows).
+                        Live tables: <span className="font-mono">customers</span> (5),{' '}
+                        <span className="font-mono">orders</span> (7),{' '}
+                        <span className="font-mono">products</span> (4),{' '}
+                        <span className="font-mono">support_tickets</span> (6).
                       </p>
                     </div>
+
+                    <div className="inline-flex items-center rounded-lg bg-slate-100 p-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setLabMode('challenges');
+                          setChallengeCheck(null);
+                          if (activeChallenge) {
+                            setSqlInput(activeChallenge.starterQuery);
+                            setSqlResult(runSqlQuerySimulation(activeChallenge.starterQuery));
+                          }
+                        }}
+                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md transition-colors ${
+                          labMode === 'challenges'
+                            ? 'bg-indigo-600 text-white'
+                            : 'text-slate-700 hover:text-slate-900'
+                        }`}
+                      >
+                        <Code2 className="w-3.5 h-3.5" />
+                        Coding Challenges ({moduleChallenges.length})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setLabMode('sandbox');
+                          setChallengeCheck(null);
+                          const p = presets[0];
+                          if (p) {
+                            setSqlInput(p.query);
+                            setSqlResult(runSqlQuerySimulation(p.query));
+                          }
+                        }}
+                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md transition-colors ${
+                          labMode === 'sandbox'
+                            ? 'bg-indigo-600 text-white'
+                            : 'text-slate-700 hover:text-slate-900'
+                        }`}
+                      >
+                        <Terminal className="w-3.5 h-3.5" />
+                        Preset Examples ({presets.length})
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Challenge Selector & Prompt Card */}
+                  {labMode === 'challenges' && moduleChallenges.length > 0 && activeChallenge && (
+                    <div className="space-y-3">
+                      <div className="flex flex-wrap gap-2">
+                        {moduleChallenges.map((ch, idx) => {
+                          const isSelected = ch.id === activeChallenge.id;
+                          const isSolved = solvedChallengeIds.includes(ch.id);
+                          return (
+                            <button
+                              key={ch.id}
+                              type="button"
+                              onClick={() => handleSelectChallenge(ch)}
+                              className={`inline-flex items-center gap-2 px-3 py-2 text-xs font-semibold rounded-lg border transition-colors ${
+                                isSelected
+                                  ? 'bg-indigo-50 border-indigo-500 text-indigo-900'
+                                  : 'bg-white border-slate-200 text-slate-700 hover:border-slate-300'
+                              }`}
+                            >
+                              {isSolved ? (
+                                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                              ) : (
+                                <Circle className="w-3.5 h-3.5 text-slate-300 shrink-0" />
+                              )}
+                              <span>
+                                Challenge {idx + 1}: {ch.title}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <div className="rounded-xl border border-indigo-200 bg-indigo-50/60 p-4 space-y-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <span
+                              className={`px-2 py-0.5 text-[11px] font-mono font-semibold rounded ${
+                                activeChallenge.difficulty === 'Interview'
+                                  ? 'bg-amber-100 text-amber-800 border border-amber-200'
+                                  : activeChallenge.difficulty === 'Intermediate'
+                                    ? 'bg-blue-100 text-blue-800 border border-blue-200'
+                                    : 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                              }`}
+                            >
+                              {activeChallenge.difficulty}
+                            </span>
+                            <span className="text-xs font-bold text-slate-900">
+                              {activeChallenge.title}
+                            </span>
+                          </div>
+
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setShowChallengeHint(!showChallengeHint)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium text-indigo-800 bg-white hover:bg-indigo-100 border border-indigo-200 rounded-md"
+                            >
+                              <HelpCircle className="w-3 h-3" />
+                              {showChallengeHint ? 'Hide Hint' : 'Hint'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSqlInput(activeChallenge.solutionQuery);
+                                setChallengeCheck(null);
+                                setSqlResult(runSqlQuerySimulation(activeChallenge.solutionQuery));
+                              }}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium text-slate-700 bg-white hover:bg-slate-100 border border-slate-200 rounded-md"
+                            >
+                              <Eye className="w-3 h-3" />
+                              Reveal Solution
+                            </button>
+                          </div>
+                        </div>
+
+                        <p className="text-xs text-slate-700 leading-relaxed">
+                          {activeChallenge.prompt}
+                        </p>
+
+                        {showChallengeHint && (
+                          <div className="p-2.5 rounded-lg bg-white border border-indigo-200 text-xs text-indigo-900">
+                            <strong>Hint:</strong> {activeChallenge.hint}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Preset Examples Bar */}
+                  {labMode === 'sandbox' && (
                     <div className="flex flex-wrap gap-2">
                       {presets.map((preset) => (
                         <button
@@ -1791,6 +1046,7 @@ export function StudentSqlCourseView({
                           type="button"
                           onClick={() => {
                             setSqlInput(preset.query);
+                            setChallengeCheck(null);
                             setSqlResult(runSqlQuerySimulation(preset.query));
                           }}
                           className="px-2.5 py-1.5 text-xs font-medium bg-indigo-50 text-indigo-800 hover:bg-indigo-100 border border-indigo-200 rounded-md transition-colors"
@@ -1799,11 +1055,11 @@ export function StudentSqlCourseView({
                         </button>
                       ))}
                     </div>
-                  </div>
+                  )}
 
                   {/* SQL Query Editor */}
                   <div className="rounded-xl border border-slate-800 bg-slate-950 overflow-hidden">
-                    <div className="flex items-center justify-between px-4 py-2 bg-slate-900 border-b border-slate-800">
+                    <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 bg-slate-900 border-b border-slate-800">
                       <span className="text-[11px] font-mono text-slate-300">
                         sql_runner&gt; PostgreSQL / ANSI SQL Workbench
                       </span>
@@ -1811,8 +1067,12 @@ export function StudentSqlCourseView({
                         <button
                           type="button"
                           onClick={() => {
-                            const resetQ = presets[0]?.query || '';
+                            const resetQ =
+                              labMode === 'challenges' && activeChallenge
+                                ? activeChallenge.starterQuery
+                                : presets[0]?.query || '';
                             setSqlInput(resetQ);
+                            setChallengeCheck(null);
                             setSqlResult(runSqlQuerySimulation(resetQ));
                           }}
                           className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium text-slate-300 hover:text-white rounded"
@@ -1822,12 +1082,25 @@ export function StudentSqlCourseView({
                         </button>
                         <button
                           type="button"
-                          onClick={() => setSqlResult(runSqlQuerySimulation(sqlInput))}
-                          className="inline-flex items-center gap-1.5 px-3 py-1 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-500 rounded-md transition-colors"
+                          onClick={() => {
+                            setChallengeCheck(null);
+                            setSqlResult(runSqlQuerySimulation(sqlInput));
+                          }}
+                          className="inline-flex items-center gap-1.5 px-3 py-1 text-xs font-semibold text-white bg-slate-700 hover:bg-slate-600 rounded-md transition-colors"
                         >
                           <Play className="w-3 h-3" />
                           Run Query
                         </button>
+                        {labMode === 'challenges' && activeChallenge && (
+                          <button
+                            type="button"
+                            onClick={handleCheckChallenge}
+                            className="inline-flex items-center gap-1.5 px-3 py-1 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-500 rounded-md transition-colors"
+                          >
+                            <CheckCircle2 className="w-3 h-3" />
+                            Check Solution
+                          </button>
+                        )}
                       </div>
                     </div>
                     <textarea
@@ -1838,6 +1111,29 @@ export function StudentSqlCourseView({
                       className="w-full p-4 bg-slate-950 text-sky-300 font-mono text-xs leading-relaxed focus:outline-none resize-y"
                     />
                   </div>
+
+                  {/* Automated Challenge Verification Banner */}
+                  {challengeCheck && (
+                    <div
+                      className={`p-3.5 rounded-xl border text-xs flex items-start gap-2.5 ${
+                        challengeCheck.passed
+                          ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                          : 'bg-amber-50 border-amber-200 text-amber-900'
+                      }`}
+                    >
+                      {challengeCheck.passed ? (
+                        <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                      ) : (
+                        <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                      )}
+                      <div>
+                        <div className="font-semibold">
+                          {challengeCheck.passed ? 'Challenge Verified' : 'Needs Adjustment'}
+                        </div>
+                        <div className="mt-0.5">{challengeCheck.feedback}</div>
+                      </div>
+                    </div>
+                  )}
 
                   {/* Query Execution Result */}
                   <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-3">
@@ -1909,8 +1205,8 @@ export function StudentSqlCourseView({
                         <Table2 className="w-4 h-4 text-indigo-600" />
                         Database Schema &amp; Table Preview
                       </div>
-                      <div className="flex items-center gap-1.5">
-                        {(['orders', 'customers', 'products'] as const).map((tbl) => (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {(['orders', 'customers', 'products', 'support_tickets'] as const).map((tbl) => (
                           <button
                             key={tbl}
                             type="button"
@@ -2068,16 +1364,55 @@ export function StudentSqlCourseView({
 
               {/* TAB 4: LAB ASSIGNMENT */}
               {activeTab === 'assignment' && (
-                <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
-                  {!linkedAssignment ? (
-                    <p className="text-xs text-slate-500">No assignment linked to this module.</p>
-                  ) : (
-                    <>
-                      <div className="flex flex-wrap items-start justify-between gap-3 pb-4 border-b border-slate-100">
-                        <div>
-                          <h4 className="text-base font-bold text-slate-900">
-                            {linkedAssignment.title}
-                          </h4>
+                <div className="space-y-4">
+                  {moduleAssignments.length > 1 && (
+                    <div className="bg-white border border-slate-200 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
+                      <div className="text-xs font-semibold text-slate-700">
+                        Module Database Query Assignments ({moduleAssignments.length})
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        {moduleAssignments.map((asgn, idx) => {
+                          const sub = assignmentSubmissions.find(
+                            (s) => s.assignmentId === asgn.id
+                          );
+                          const isActive = linkedAssignment?.id === asgn.id;
+                          return (
+                            <button
+                              key={asgn.id}
+                              type="button"
+                              onClick={() => {
+                                setSelectedAssignmentId(asgn.id);
+                                setFile(null);
+                                setNotes(sub?.notes || '');
+                                setAsgnNotice('');
+                                setActionError('');
+                              }}
+                              className={`px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors text-left ${
+                                isActive
+                                  ? 'bg-indigo-600 text-white border-indigo-600'
+                                  : 'bg-slate-50 text-slate-700 border-slate-200 hover:border-slate-300'
+                              }`}
+                            >
+                              Query Lab {idx + 1}:{' '}
+                              {asgn.title.replace(/^SQL Lab \d+:\s*/, '')}
+                              {sub?.status === 'Evaluated' ? ' ✓' : ''}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
+                    {!linkedAssignment ? (
+                      <p className="text-xs text-slate-500">No assignment linked to this module.</p>
+                    ) : (
+                      <>
+                        <div className="flex flex-wrap items-start justify-between gap-3 pb-4 border-b border-slate-100">
+                          <div>
+                            <h4 className="text-base font-bold text-slate-900">
+                              {linkedAssignment.title}
+                            </h4>
                           <p className="text-xs text-slate-500 mt-0.5">
                             Due {linkedAssignment.dueDate} · Max {linkedAssignment.maxMarks} pts
                           </p>
@@ -2183,6 +1518,7 @@ export function StudentSqlCourseView({
                       </div>
                     </>
                   )}
+                  </div>
                 </div>
               )}
 

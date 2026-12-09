@@ -7,6 +7,7 @@ import {
   FileUp,
   Lock,
   MessageSquare,
+  Search,
 } from 'lucide-react';
 import {
   Assignment,
@@ -43,12 +44,28 @@ export function StudentAssignmentsView({
 }: StudentAssignmentsViewProps) {
   const [selectedId, setSelectedId] = useState<string>(assignments[0]?.id || '');
   const [filterStatus, setFilterStatus] = useState<string>('all');
+  const [trackFilter, setTrackFilter] = useState<
+    'all' | 'core' | 'excel' | 'sql' | 'python' | 'stats' | 'powerbi' | 'tableau'
+  >('all');
+  const [searchQuery, setSearchQuery] = useState('');
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [notes, setNotes] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
   const [showSimulator, setShowSimulator] = useState(false);
+
+  const getTrackKey = (
+    a: Assignment
+  ): 'core' | 'excel' | 'sql' | 'python' | 'stats' | 'powerbi' | 'tableau' => {
+    if (a.id.startsWith('excel_asgn_') || a.moduleId.startsWith('excel_mod_')) return 'excel';
+    if (a.id.startsWith('sql_asgn_') || a.moduleId.startsWith('sql_mod_')) return 'sql';
+    if (a.id.startsWith('py_asgn_') || a.moduleId.startsWith('py_mod_')) return 'python';
+    if (a.id.startsWith('stats_asgn_') || a.moduleId.startsWith('stats_mod_')) return 'stats';
+    if (a.id.startsWith('pbi_asgn_') || a.moduleId.startsWith('pbi_mod_')) return 'powerbi';
+    if (a.id.startsWith('tab_asgn_') || a.moduleId.startsWith('tab_mod_')) return 'tableau';
+    return 'core';
+  };
 
   const submissionMap = useMemo(
     () => new Map(submissions.map((s) => [s.assignmentId, s])),
@@ -69,12 +86,26 @@ export function StudentAssignmentsView({
   };
 
   const filteredAssignments = useMemo(() => {
-    if (filterStatus === 'all') return assignments;
-    return assignments.filter((a) => getEffectiveStatus(a) === filterStatus);
-  }, [assignments, filterStatus, submissionMap]);
+    const q = searchQuery.trim().toLowerCase();
+    return assignments.filter((a) => {
+      if (filterStatus !== 'all' && getEffectiveStatus(a) !== filterStatus) return false;
+      if (trackFilter !== 'all' && getTrackKey(a) !== trackFilter) return false;
+      if (
+        q &&
+        !a.title.toLowerCase().includes(q) &&
+        !a.instructions.toLowerCase().includes(q)
+      ) {
+        return false;
+      }
+      return true;
+    });
+  }, [assignments, filterStatus, trackFilter, searchQuery, submissionMap]);
 
   const activeAssignment =
-    assignments.find((a) => a.id === selectedId) || filteredAssignments[0] || assignments[0];
+    filteredAssignments.find((a) => a.id === selectedId) ||
+    filteredAssignments[0] ||
+    assignments.find((a) => a.id === selectedId) ||
+    assignments[0];
 
   const activeSub = activeAssignment ? submissionMap.get(activeAssignment.id) : undefined;
   const activeEval = activeAssignment ? evalMap.get(activeAssignment.id) : undefined;
@@ -149,7 +180,59 @@ export function StudentAssignmentsView({
   }
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
+      {/* Track & Search Controls */}
+      <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {[
+            { id: 'all', label: `All Tracks (${assignments.length})` },
+            { id: 'core', label: 'Core Program' },
+            { id: 'excel', label: 'Excel' },
+            { id: 'sql', label: 'SQL' },
+            { id: 'python', label: 'Python' },
+            { id: 'stats', label: 'Statistics' },
+            { id: 'powerbi', label: 'Power BI' },
+            { id: 'tableau', label: 'Tableau' },
+          ].map((track) => (
+            <button
+              key={track.id}
+              type="button"
+              onClick={() =>
+                setTrackFilter(
+                  track.id as
+                    | 'all'
+                    | 'core'
+                    | 'excel'
+                    | 'sql'
+                    | 'python'
+                    | 'stats'
+                    | 'powerbi'
+                    | 'tableau'
+                )
+              }
+              className={`px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap ${
+                trackFilter === track.id
+                  ? 'bg-blue-600 text-white border-blue-600'
+                  : 'bg-white text-slate-600 border-slate-200 hover:border-slate-300 hover:text-slate-900'
+              }`}
+            >
+              {track.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="relative w-full lg:w-64">
+          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Search assignments..."
+            className="w-full pl-9 pr-3 py-1.5 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+          />
+        </div>
+      </div>
+
       {/* Status Filter Tabs */}
       <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-lg w-fit">
         {['all', 'Not Started', 'In Progress', 'Submitted', 'Evaluated', 'Resubmission Required'].map(
@@ -164,7 +247,7 @@ export function StudentAssignmentsView({
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              {st === 'all' ? 'All Assignments' : st}
+              {st === 'all' ? 'All Statuses' : st}
             </button>
           )
         )}
@@ -172,7 +255,7 @@ export function StudentAssignmentsView({
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Assignment List */}
-        <div className="lg:col-span-5 bg-white border border-slate-200 rounded-xl divide-y divide-slate-100">
+        <div className="lg:col-span-5 bg-white border border-slate-200 rounded-xl divide-y divide-slate-100 max-h-[780px] overflow-y-auto">
           {filteredAssignments.length === 0 ? (
             <div className="p-8 text-center text-sm text-slate-500">
               No assignments match this filter.

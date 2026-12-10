@@ -37,6 +37,94 @@
   font-variant-numeric: tabular-nums;
 }
 
+@keyframes orbit-cw {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes orbit-ccw {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(-360deg);
+  }
+}
+
+@keyframes marquee-scroll {
+  from {
+    transform: translateX(0%);
+  }
+  to {
+    transform: translateX(-50%);
+  }
+}
+
+@keyframes thought-shimmer {
+  0% {
+    transform: translateX(-120%) skewX(-18deg);
+    opacity: 0;
+  }
+  20% {
+    opacity: 0.55;
+  }
+  50% {
+    transform: translateX(220%) skewX(-18deg);
+    opacity: 0;
+  }
+  100% {
+    transform: translateX(220%) skewX(-18deg);
+    opacity: 0;
+  }
+}
+
+@keyframes thought-bottom-pulse {
+  0%, 100% {
+    opacity: 0.45;
+    transform: scaleX(0.86);
+  }
+  50% {
+    opacity: 1;
+    transform: scaleX(1);
+  }
+}
+
+.animate-orbit-cw-slow {
+  animation: orbit-cw 28s linear infinite;
+}
+
+.animate-orbit-ccw-slow {
+  animation: orbit-ccw 28s linear infinite;
+}
+
+.animate-orbit-ccw-med {
+  animation: orbit-ccw 20s linear infinite;
+}
+
+.animate-orbit-cw-med {
+  animation: orbit-cw 20s linear infinite;
+}
+
+.animate-marquee-tracks {
+  animation: marquee-scroll 22s linear infinite;
+}
+
+.marquee-container:hover .animate-marquee-tracks {
+  animation-play-state: paused;
+}
+
+.animate-thought-shimmer {
+  animation: thought-shimmer 5.5s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+
+.animate-thought-bottom-glow {
+  animation: thought-bottom-pulse 3.6s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;

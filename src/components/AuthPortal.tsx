@@ -233,26 +233,36 @@ export function AuthPortal({ onOpenVerify }: AuthPortalProps) {
             aria-hidden="true"
             className="pointer-events-none hidden sm:flex items-center justify-center absolute -right-12 md:-right-6 top-[56%] -translate-y-1/2 w-[460px] h-[460px]"
           >
-            {/* Outer dashed ring */}
-            <div className="absolute w-[440px] h-[440px] rounded-full border border-dashed border-white/15" />
-            {/* Middle dashed ring */}
-            <div className="absolute w-[310px] h-[310px] rounded-full border border-dashed border-white/20" />
-            {/* Inner solid ring */}
-            <div className="absolute w-[185px] h-[185px] rounded-full border border-white/20" />
+            {/* Outer dashed ring (clockwise orbit with 2 counter-rotating upright icons) */}
+            <div className="absolute w-[440px] h-[440px] rounded-full border border-dashed border-white/15 animate-orbit-cw-slow">
+              <div className="absolute -top-5 left-1/2 -translate-x-1/2">
+                <div className="w-10 h-10 rounded-xl bg-white/15 border border-white/30 backdrop-blur-sm flex items-center justify-center shadow-lg animate-orbit-ccw-slow">
+                  <GraduationCap className="w-4 h-4 text-blue-50" />
+                </div>
+              </div>
+              <div className="absolute -bottom-5 left-1/2 -translate-x-1/2">
+                <div className="w-10 h-10 rounded-xl bg-white/15 border border-white/30 backdrop-blur-sm flex items-center justify-center shadow-lg animate-orbit-ccw-slow">
+                  <MonitorPlay className="w-4 h-4 text-blue-50" />
+                </div>
+              </div>
+            </div>
 
-            {/* Floating icon nodes along the rings */}
-            <div className="absolute top-[22px] left-[190px] w-10 h-10 rounded-xl bg-white/12 border border-white/25 backdrop-blur-sm flex items-center justify-center shadow-lg">
-              <GraduationCap className="w-4 h-4 text-blue-100" />
+            {/* Middle dashed ring (counter-clockwise orbit with 2 counter-rotating upright icons) */}
+            <div className="absolute w-[310px] h-[310px] rounded-full border border-dashed border-white/20 animate-orbit-ccw-med">
+              <div className="absolute top-1/2 -right-5 -translate-y-1/2">
+                <div className="w-10 h-10 rounded-xl bg-white/15 border border-white/30 backdrop-blur-sm flex items-center justify-center shadow-lg animate-orbit-cw-med">
+                  <ShieldCheck className="w-4 h-4 text-blue-50" />
+                </div>
+              </div>
+              <div className="absolute top-1/2 -left-5 -translate-y-1/2">
+                <div className="w-10 h-10 rounded-xl bg-white/15 border border-white/30 backdrop-blur-sm flex items-center justify-center shadow-lg animate-orbit-cw-med">
+                  <Database className="w-4 h-4 text-blue-50" />
+                </div>
+              </div>
             </div>
-            <div className="absolute top-[138px] right-[62px] w-10 h-10 rounded-xl bg-white/12 border border-white/25 backdrop-blur-sm flex items-center justify-center shadow-lg">
-              <ShieldCheck className="w-4 h-4 text-blue-100" />
-            </div>
-            <div className="absolute top-[225px] left-[28px] w-10 h-10 rounded-xl bg-white/12 border border-white/25 backdrop-blur-sm flex items-center justify-center shadow-lg">
-              <Database className="w-4 h-4 text-blue-100" />
-            </div>
-            <div className="absolute bottom-[36px] left-[146px] w-10 h-10 rounded-xl bg-white/12 border border-white/25 backdrop-blur-sm flex items-center justify-center shadow-lg">
-              <MonitorPlay className="w-4 h-4 text-blue-100" />
-            </div>
+
+            {/* Inner solid ring */}
+            <div className="absolute w-[185px] h-[185px] rounded-full border border-white/25" />
 
             {/* Central emblem tile */}
             <div className="relative w-24 h-24 rounded-3xl bg-white/12 border border-white/25 backdrop-blur-md flex items-center justify-center shadow-[0_0_50px_rgba(96,165,250,0.45)]">
@@ -354,38 +364,62 @@ export function AuthPortal({ onOpenVerify }: AuthPortalProps) {
             </div>
           </div>
 
-          {/* Bottom Track Strip & Thought of the Day */}
+          {/* Bottom Horizontal Marquee Strip & Highlighted Thought of the Day */}
           <div className="relative z-10 mt-8 space-y-4">
-            <div className="flex flex-wrap items-center gap-2">
-              {STACK_TRACKS.map((track) => (
-                <button
-                  key={track}
-                  type="button"
-                  onClick={scrollToStack}
-                  className="cursor-pointer px-3 py-1.5 rounded-full bg-white/10 hover:bg-white/18 border border-white/15 text-xs font-medium text-blue-50 transition-colors whitespace-nowrap"
-                >
-                  {track}
-                </button>
-              ))}
+            <div
+              className="marquee-container relative overflow-hidden py-1"
+              style={{
+                maskImage:
+                  'linear-gradient(to right, transparent, black 8%, black 92%, transparent)',
+                WebkitMaskImage:
+                  'linear-gradient(to right, transparent, black 8%, black 92%, transparent)',
+              }}
+            >
+              <div className="animate-marquee-tracks flex items-center gap-2.5 pr-2.5 w-max">
+                {[...STACK_TRACKS, ...STACK_TRACKS].map((track, idx) => (
+                  <button
+                    key={`${track}-${idx}`}
+                    type="button"
+                    onClick={scrollToStack}
+                    className="cursor-pointer inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-white/10 hover:bg-white/20 border border-white/20 text-xs font-medium text-blue-50 transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <span>{track}</span>
+                  </button>
+                ))}
+              </div>
             </div>
 
-            <div className="rounded-2xl bg-white/[0.08] border border-white/15 backdrop-blur-sm p-4 sm:p-5">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 text-[11px] font-semibold tracking-[0.16em] text-blue-200 uppercase">
-                  <span className="inline-block w-3.5 h-px bg-sky-300/75" aria-hidden="true" />
-                  <span>Thought of the Day</span>
+            <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-white/[0.13] via-white/[0.08] to-sky-400/[0.12] border border-sky-200/30 backdrop-blur-md p-4 sm:p-5 shadow-[0_10px_30px_rgba(7,26,82,0.35)]">
+              {/* Animated sweeping highlight shimmer */}
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-y-0 left-0 w-1/2 bg-gradient-to-r from-transparent via-white/20 to-transparent animate-thought-shimmer"
+              />
+
+              {/* Animated bottom highlight bar */}
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute bottom-0 inset-x-4 h-[2px] rounded-full bg-gradient-to-r from-transparent via-sky-300 to-transparent animate-thought-bottom-glow"
+              />
+
+              <div className="relative z-10">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-[11px] font-semibold tracking-[0.16em] text-sky-200 uppercase">
+                    <span className="inline-block w-3.5 h-px bg-sky-300" aria-hidden="true" />
+                    <span>Thought of the Day</span>
+                  </div>
+                  <span
+                    aria-hidden="true"
+                    className="font-display text-2xl leading-none text-sky-200/45 font-bold select-none"
+                  >
+                    &rdquo;
+                  </span>
                 </div>
-                <span
-                  aria-hidden="true"
-                  className="font-display text-2xl leading-none text-white/30 font-bold select-none"
-                >
-                  &rdquo;
-                </span>
+                <p className="mt-2 text-xs sm:text-sm text-white font-medium leading-relaxed">
+                  &ldquo;Without data, you&apos;re just another person with an opinion.&rdquo; — W.
+                  Edwards Deming
+                </p>
               </div>
-              <p className="mt-2 text-xs sm:text-sm text-white/95 leading-relaxed">
-                &ldquo;Without data, you&apos;re just another person with an opinion.&rdquo; — W.
-                Edwards Deming
-              </p>
             </div>
           </div>
         </section>

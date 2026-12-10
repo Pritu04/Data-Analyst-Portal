@@ -97,16 +97,18 @@ export function TopStudentsLeaderboard({
   };
 
   return (
-    <div className="bg-white border border-slate-200/90 rounded-xl overflow-hidden">
+    <div className="bg-white border border-slate-200/80 rounded-2xl overflow-hidden shadow-[0_2px_12px_rgba(15,23,42,0.04)]">
       {/* Header */}
-      <div className="px-6 py-4 bg-gradient-to-r from-amber-50/85 via-orange-50/45 to-white border-b border-slate-100 flex items-center justify-between gap-3">
+      <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between gap-3">
         <div className="flex items-center gap-2.5 min-w-0">
-          <span className="w-7 h-7 rounded-lg bg-amber-500 text-white flex items-center justify-center shrink-0">
-            <Trophy className="w-3.5 h-3.5" />
+          <span className="w-8 h-8 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center shrink-0">
+            <Trophy className="w-4 h-4" />
           </span>
           <div className="min-w-0">
-            <h3 className="text-base font-semibold text-slate-900 truncate">Top Students</h3>
-            <p className="text-xs text-slate-600 truncate">
+            <h3 className="font-display text-base font-bold text-slate-900 truncate">
+              Top Students
+            </h3>
+            <p className="text-xs text-slate-500 truncate">
               Ranked by lessons completed &amp; assignment scores
             </p>
           </div>

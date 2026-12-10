@@ -4,12 +4,16 @@ import {
   Award,
   BarChart2,
   BarChart3,
+  Bell,
   BookOpen,
+  CheckSquare,
   ClipboardCheck,
   Code2,
   Database,
   FileSpreadsheet,
   FolderKanban,
+  GraduationCap,
+  Layers,
   LayoutDashboard,
   LogOut,
   Megaphone,
@@ -20,9 +24,6 @@ import {
   User,
   Users,
   X,
-  Layers,
-  GraduationCap,
-  CheckSquare,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 
@@ -34,36 +35,36 @@ export interface NavItem {
 }
 
 export const STUDENT_NAV_ITEMS: NavItem[] = [
-  { id: 'dashboard', label: 'Home', icon: LayoutDashboard, section: 'Overview' },
-  { id: 'announcements', label: 'Announcements', icon: Megaphone, section: 'Overview' },
-  { id: 'excel-course', label: 'Excel Course', icon: FileSpreadsheet, section: 'Learn & Practice' },
-  { id: 'sql-course', label: 'SQL Track', icon: Database, section: 'Learn & Practice' },
-  { id: 'statistics-course', label: 'Statistics Track', icon: Sigma, section: 'Learn & Practice' },
-  { id: 'powerbi-course', label: 'Power BI Course', icon: BarChart2, section: 'Learn & Practice' },
-  { id: 'tableau-course', label: 'Tableau Track', icon: BarChart3, section: 'Learn & Practice' },
-  { id: 'python-course', label: 'Python Course', icon: Code2, section: 'Learn & Practice' },
-  { id: 'assignments', label: 'Assignments', icon: FileSpreadsheet, section: 'Learn & Practice' },
-  { id: 'projects', label: 'Projects', icon: FolderKanban, section: 'Learn & Practice' },
-  { id: 'assessments', label: 'Quizzes', icon: ClipboardCheck, section: 'Learn & Practice' },
-  { id: 'progress', label: 'My Progress', icon: TrendingUp, section: 'Outcomes' },
-  { id: 'certificate', label: 'Certificate', icon: Award, section: 'Outcomes' },
-  { id: 'profile', label: 'Profile', icon: User, section: 'Outcomes' },
+  { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard, section: 'Student Portal' },
+  { id: 'excel-course', label: 'Excel Course', icon: FileSpreadsheet, section: 'Learning Tracks' },
+  { id: 'sql-course', label: 'SQL Track', icon: Database, section: 'Learning Tracks' },
+  { id: 'statistics-course', label: 'Statistics Track', icon: Sigma, section: 'Learning Tracks' },
+  { id: 'powerbi-course', label: 'Power BI Course', icon: BarChart2, section: 'Learning Tracks' },
+  { id: 'tableau-course', label: 'Tableau Track', icon: BarChart3, section: 'Learning Tracks' },
+  { id: 'python-course', label: 'Python Course', icon: Code2, section: 'Learning Tracks' },
+  { id: 'assignments', label: 'Assignments', icon: FileSpreadsheet, section: 'Work & Outcomes' },
+  { id: 'projects', label: 'Projects', icon: FolderKanban, section: 'Work & Outcomes' },
+  { id: 'assessments', label: 'Quizzes', icon: ClipboardCheck, section: 'Work & Outcomes' },
+  { id: 'announcements', label: 'Announcements', icon: Megaphone, section: 'Work & Outcomes' },
+  { id: 'progress', label: 'My Progress', icon: TrendingUp, section: 'Work & Outcomes' },
+  { id: 'certificate', label: 'Certificate', icon: Award, section: 'Work & Outcomes' },
+  { id: 'profile', label: 'Profile', icon: User, section: 'Work & Outcomes' },
 ];
 
 export const ADMIN_NAV_ITEMS: NavItem[] = [
-  { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard, section: 'Overview' },
-  { id: 'reports', label: 'Reports', icon: BarChart2, section: 'Overview' },
-  { id: 'announcements', label: 'Announcements', icon: Megaphone, section: 'Overview' },
+  { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard, section: 'Admin Portal' },
+  { id: 'submissions', label: 'Grading Queue', icon: CheckSquare, section: 'Admin Portal' },
+  { id: 'students', label: 'Assigned Students', icon: Users, section: 'Admin Portal' },
+  { id: 'reports', label: 'Cohort Reports', icon: BarChart2, section: 'Admin Portal' },
+  { id: 'announcements', label: 'Announcements', icon: Megaphone, section: 'Admin Portal' },
   { id: 'programs', label: 'Programs', icon: GraduationCap, section: 'Curriculum' },
   { id: 'syllabus', label: 'Modules', icon: Layers, section: 'Curriculum' },
-  { id: 'lessons', label: 'Lessons', icon: BookOpen, section: 'Curriculum' },
+  { id: 'lessons', label: 'Study Materials', icon: BookOpen, section: 'Curriculum' },
   { id: 'assignments', label: 'Assignments', icon: FileSpreadsheet, section: 'Coursework' },
   { id: 'projects', label: 'Projects', icon: FolderKanban, section: 'Coursework' },
   { id: 'assessments', label: 'Quizzes', icon: ClipboardCheck, section: 'Coursework' },
-  { id: 'submissions', label: 'Grading Queue', icon: CheckSquare, section: 'Coursework' },
-  { id: 'students', label: 'Students', icon: Users, section: 'Cohort' },
-  { id: 'certificates', label: 'Certificates', icon: Award, section: 'Cohort' },
-  { id: 'settings', label: 'Settings', icon: Settings, section: 'Cohort' },
+  { id: 'certificates', label: 'Certificates', icon: Award, section: 'Governance' },
+  { id: 'settings', label: 'Settings', icon: Settings, section: 'Governance' },
 ];
 
 interface PortalLayoutProps {
@@ -83,19 +84,22 @@ export function PortalLayout({
   navItems,
   children,
 }: PortalLayoutProps) {
-  const {
-    profile,
-    isAdmin,
-    logout,
-  } = useAuth();
+  const { profile, isAdmin, logout } = useAuth();
   const [mobileOpen, setMobileOpen] = useState(false);
 
-  const activeLabel = navItems.find((item) => item.id === activeTab)?.label || 'Home';
+  const activeNav = navItems.find((item) => item.id === activeTab);
+  const activeLabel =
+    activeTab === 'dashboard'
+      ? isAdmin
+        ? 'Admin Dashboard'
+        : 'Student Dashboard'
+      : activeNav?.label || 'Dashboard';
+
   const previousLabel =
     previousTab === 'dashboard'
       ? isAdmin
-        ? 'Dashboard'
-        : 'Student Portal'
+        ? 'Admin Dashboard'
+        : 'Student Dashboard'
       : navItems.find((item) => item.id === previousTab)?.label || 'Previous Page';
 
   const groupedSections = navItems.reduce<{ section: string; items: NavItem[] }[]>(
@@ -112,93 +116,48 @@ export function PortalLayout({
     []
   );
 
-  const NAV_ACCENTS: Record<
-    string,
-    { activeBg: string; activeText: string; activeIcon: string; idleIcon: string }
-  > = {
-    'excel-course': {
-      activeBg: 'bg-emerald-50 border border-emerald-200/80',
-      activeText: 'text-emerald-900',
-      activeIcon: 'text-emerald-600',
-      idleIcon: 'text-emerald-600/80',
-    },
-    'sql-course': {
-      activeBg: 'bg-indigo-50 border border-indigo-200/80',
-      activeText: 'text-indigo-900',
-      activeIcon: 'text-indigo-600',
-      idleIcon: 'text-indigo-600/80',
-    },
-    'statistics-course': {
-      activeBg: 'bg-violet-50 border border-violet-200/80',
-      activeText: 'text-violet-900',
-      activeIcon: 'text-violet-600',
-      idleIcon: 'text-violet-600/80',
-    },
-    'powerbi-course': {
-      activeBg: 'bg-amber-50 border border-amber-200/80',
-      activeText: 'text-amber-900',
-      activeIcon: 'text-amber-600',
-      idleIcon: 'text-amber-600/80',
-    },
-    'tableau-course': {
-      activeBg: 'bg-teal-50 border border-teal-200/80',
-      activeText: 'text-teal-900',
-      activeIcon: 'text-teal-600',
-      idleIcon: 'text-teal-600/80',
-    },
-    'python-course': {
-      activeBg: 'bg-sky-50 border border-sky-200/80',
-      activeText: 'text-sky-900',
-      activeIcon: 'text-sky-600',
-      idleIcon: 'text-sky-600/80',
-    },
-  };
+  const userInitial = (profile?.fullName || (isAdmin ? 'A' : 'S')).slice(0, 1).toUpperCase();
+  const roleBadgeLabel = isAdmin ? 'ADMIN' : 'STUDENT';
 
   const SidebarContent = (
-    <div className="flex flex-col h-full bg-white border-r border-slate-200/90 w-64">
-      <div className="px-4 py-4 border-b border-slate-200/80">
-        <div className="bg-gradient-to-br from-[#0f172a] via-[#1e1b4b] to-[#0d3b4c] rounded-xl px-4 py-3.5 text-white border border-indigo-900/40">
-          <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-emerald-400 to-cyan-400 flex items-center justify-center text-slate-950 shrink-0">
-              <BarChart3 className="w-4 h-4 stroke-[2.25]" />
+    <div
+      className="flex flex-col h-full w-64 text-slate-200 border-r border-white/10"
+      style={{
+        background:
+          'linear-gradient(180deg, #0e224d 0%, #0a193b 52%, #07122b 100%)',
+      }}
+    >
+      {/* Top Brand Header */}
+      <div className="px-5 pt-5 pb-4 border-b border-white/10">
+        <div className="flex items-center gap-3">
+          <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-sky-400 via-blue-500 to-blue-700 border border-white/25 shadow-lg flex items-center justify-center shrink-0">
+            <span className="font-display font-extrabold text-lg text-white leading-none">
+              D
+            </span>
+          </div>
+          <div className="min-w-0">
+            <div className="font-display text-base font-bold tracking-tight leading-none truncate">
+              <span className="text-white">data</span>
+              <span className="text-sky-300 font-semibold">analyst</span>
             </div>
-            <div className="min-w-0">
-              <span className="font-display text-sm font-bold tracking-tight text-white block truncate">
-                Data Analyst Portal
-              </span>
-              <span className="text-[11px] text-sky-200/90 block truncate">
-                {isAdmin ? 'Administrator Console' : 'Self-Paced Learning Track'}
-              </span>
+            <div className="mt-1 text-[9px] font-semibold tracking-[0.16em] uppercase text-blue-200/75 leading-tight">
+              Internship &amp; Learning System
             </div>
           </div>
         </div>
       </div>
 
+      {/* Navigation Links */}
       <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-5">
         {groupedSections.map((group) => (
           <div key={group.section}>
-            <div className="px-3 mb-1.5 text-[11px] font-semibold text-slate-400 tracking-wide">
+            <div className="px-3 mb-2 text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-400/90">
               {group.section}
             </div>
-            <div className="space-y-0.5">
+            <div className="space-y-1">
               {group.items.map((item) => {
                 const Icon = item.icon;
                 const active = activeTab === item.id;
-                const trackAccent = NAV_ACCENTS[item.id];
-                const activeClasses = trackAccent
-                  ? `${trackAccent.activeBg} ${trackAccent.activeText}`
-                  : isAdmin
-                  ? 'bg-indigo-50 border border-indigo-200/80 text-indigo-900'
-                  : 'bg-blue-50 border border-blue-200/80 text-blue-900';
-                const iconClasses = active
-                  ? trackAccent
-                    ? trackAccent.activeIcon
-                    : isAdmin
-                    ? 'text-indigo-600'
-                    : 'text-blue-600'
-                  : trackAccent
-                  ? trackAccent.idleIcon
-                  : 'text-slate-400';
 
                 return (
                   <button
@@ -208,14 +167,28 @@ export function PortalLayout({
                       onSelectTab(item.id);
                       setMobileOpen(false);
                     }}
-                    className={`w-full flex items-center gap-3 px-3 py-2 text-sm font-medium rounded-lg transition-colors whitespace-nowrap ${
+                    className={`cursor-pointer w-full flex items-center justify-between gap-3 px-3.5 py-2.5 text-[13px] font-medium rounded-xl transition-all whitespace-nowrap group ${
                       active
-                        ? activeClasses
-                        : 'border border-transparent text-slate-600 hover:bg-slate-100/80 hover:text-slate-900'
+                        ? 'bg-gradient-to-r from-blue-600 to-blue-500 text-white shadow-[0_8px_20px_rgba(37,99,235,0.42)]'
+                        : 'text-slate-300 hover:bg-white/[0.07] hover:text-white'
                     }`}
                   >
-                    <Icon className={`w-4 h-4 shrink-0 ${iconClasses}`} />
-                    <span className="truncate">{item.label}</span>
+                    <span className="flex items-center gap-3 min-w-0">
+                      <Icon
+                        className={`w-4 h-4 shrink-0 transition-colors ${
+                          active
+                            ? 'text-white'
+                            : 'text-slate-400 group-hover:text-sky-300'
+                        }`}
+                      />
+                      <span className="truncate">{item.label}</span>
+                    </span>
+                    {active && (
+                      <span
+                        aria-hidden="true"
+                        className="w-1.5 h-1.5 rounded-full bg-white/95 shrink-0"
+                      />
+                    )}
                   </button>
                 );
               })}
@@ -224,32 +197,24 @@ export function PortalLayout({
         ))}
       </nav>
 
-      <div className="p-4 border-t border-slate-200/80 bg-slate-50/70">
-        <div className="mb-3 flex items-center gap-2.5">
-          <div
-            className={`w-8 h-8 rounded-lg flex items-center justify-center text-xs font-bold shrink-0 ${
-              isAdmin
-                ? 'bg-indigo-100 text-indigo-700'
-                : 'bg-blue-100 text-blue-700'
-            }`}
-          >
-            {(profile?.fullName || 'U').slice(0, 1).toUpperCase()}
+      {/* Bottom User Card & Tagline */}
+      <div className="px-4 py-4 border-t border-white/10 bg-black/15">
+        <div className="flex items-center gap-3">
+          <div className="w-9 h-9 rounded-full bg-gradient-to-br from-blue-500 to-blue-700 border border-white/25 flex items-center justify-center text-xs font-bold text-white shrink-0">
+            {userInitial}
           </div>
           <div className="min-w-0">
-            <div className="text-sm font-semibold text-slate-900 truncate">
+            <div className="text-sm font-semibold text-white truncate">
               {profile?.fullName || 'Portal User'}
             </div>
-            <div className="text-xs text-slate-500 truncate">{profile?.email}</div>
+            <div className="text-[10px] font-semibold tracking-[0.14em] uppercase text-sky-300 truncate">
+              {roleBadgeLabel}
+            </div>
           </div>
         </div>
-        <button
-          type="button"
-          onClick={logout}
-          className="w-full flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-100 rounded-lg transition-colors"
-        >
-          <LogOut className="w-3.5 h-3.5" />
-          Sign Out
-        </button>
+        <div className="mt-3 pt-2.5 border-t border-white/10 text-[10px] font-semibold tracking-[0.2em] uppercase text-slate-400">
+          {isAdmin ? 'Teach · Guide · Inspire' : 'Learn · Build · Grow'}
+        </div>
       </div>
     </div>
   );
@@ -265,7 +230,7 @@ export function PortalLayout({
       {mobileOpen && (
         <div className="fixed inset-0 z-50 lg:hidden flex no-print">
           <div
-            className="fixed inset-0 bg-slate-900/50"
+            className="fixed inset-0 bg-slate-950/60 backdrop-blur-xs"
             onClick={() => setMobileOpen(false)}
           />
           <div className="relative z-10 flex">
@@ -273,7 +238,7 @@ export function PortalLayout({
             <button
               type="button"
               onClick={() => setMobileOpen(false)}
-              className="ml-2 mt-3 w-9 h-9 bg-white rounded-lg flex items-center justify-center text-slate-700 shadow-sm h-fit"
+              className="ml-2 mt-3 w-9 h-9 bg-white rounded-xl flex items-center justify-center text-slate-700 shadow-md h-fit"
               aria-label="Close navigation menu"
             >
               <X className="w-5 h-5" />
@@ -284,12 +249,12 @@ export function PortalLayout({
 
       {/* Main Content Shell */}
       <div className="flex-1 flex flex-col min-w-0">
-        <header className="bg-white/95 backdrop-blur-sm border-b border-slate-200/80 px-4 sm:px-8 py-4 flex items-center justify-between gap-4 sticky top-0 z-30 no-print">
+        <header className="bg-white/95 backdrop-blur-sm border-b border-slate-200/80 px-4 sm:px-8 py-3.5 flex items-center justify-between gap-4 sticky top-0 z-30 no-print">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
               onClick={() => setMobileOpen(true)}
-              className="lg:hidden p-2 -ml-2 text-slate-600 hover:text-slate-900 rounded-lg hover:bg-slate-100"
+              className="lg:hidden p-2 -ml-2 text-slate-600 hover:text-slate-900 rounded-xl hover:bg-slate-100"
               aria-label="Open navigation menu"
             >
               <Menu className="w-5 h-5" />
@@ -298,7 +263,7 @@ export function PortalLayout({
               <button
                 type="button"
                 onClick={onGoBack}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-200/80 rounded-lg transition-colors shrink-0 whitespace-nowrap"
+                className="cursor-pointer inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-200/80 rounded-xl transition-colors shrink-0 whitespace-nowrap"
                 title={`Back to ${previousLabel}`}
               >
                 <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
@@ -306,43 +271,66 @@ export function PortalLayout({
                 <span className="sm:hidden">Back</span>
               </button>
             )}
-            <div className="flex items-center gap-2 text-sm min-w-0">
-              {activeTab !== 'dashboard' ? (
+            <div className="min-w-0">
+              <div className="hidden sm:flex items-center gap-1.5 text-[11px] font-medium text-slate-400">
+                <span>Data Analyst</span>
+                <span aria-hidden="true">/</span>
                 <button
                   type="button"
                   onClick={() => onSelectTab('dashboard')}
-                  className="text-slate-500 hover:text-slate-900 hover:underline underline-offset-2 hidden sm:inline whitespace-nowrap transition-colors"
+                  className="hover:text-blue-600 transition-colors cursor-pointer"
                 >
-                  {isAdmin ? 'Admin' : 'Student Portal'}
+                  {isAdmin ? 'Admin Portal' : 'Student Portal'}
                 </button>
-              ) : (
-                <span className="text-slate-400 hidden sm:inline whitespace-nowrap">
-                  {isAdmin ? 'Admin' : 'Student Portal'}
-                </span>
-              )}
-              <span className="text-slate-300 hidden sm:inline">/</span>
-              <h1 className="font-display text-base sm:text-lg font-semibold text-slate-900 truncate">
+              </div>
+              <h1 className="font-display text-base sm:text-lg font-bold text-slate-900 truncate leading-tight">
                 {activeLabel}
               </h1>
             </div>
           </div>
 
-          <div className="flex items-center gap-4 shrink-0">
-            <span className="text-xs text-slate-500 hidden md:inline whitespace-nowrap">
-              {profile?.collegeName} · {profile?.internshipStatus || 'Active'}
-            </span>
+          <div className="flex items-center gap-3 shrink-0">
+            <button
+              type="button"
+              onClick={() => onSelectTab('announcements')}
+              className="cursor-pointer w-9 h-9 rounded-full bg-slate-50 hover:bg-slate-100 border border-slate-200/80 flex items-center justify-center text-slate-600 transition-colors"
+              title="View Announcements"
+              aria-label="View Announcements"
+            >
+              <Bell className="w-4 h-4" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onSelectTab(isAdmin ? 'settings' : 'profile')}
+              className="cursor-pointer hidden sm:flex items-center gap-2.5 pl-1 pr-1.5 py-1 rounded-full hover:bg-slate-50 transition-colors text-right"
+              title={isAdmin ? 'Open Settings' : 'Open Profile'}
+            >
+              <div>
+                <div className="text-xs font-semibold text-slate-900 leading-tight">
+                  {profile?.fullName || 'Portal User'}
+                </div>
+                <div className="text-[10px] font-bold tracking-wider uppercase text-blue-600">
+                  {roleBadgeLabel}
+                </div>
+              </div>
+              <div className="w-9 h-9 rounded-full bg-gradient-to-br from-blue-600 to-blue-700 text-white flex items-center justify-center text-xs font-bold shadow-sm">
+                {userInitial}
+              </div>
+            </button>
+
             <button
               type="button"
               onClick={logout}
-              className="lg:hidden inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 rounded-lg"
+              className="cursor-pointer inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-rose-600 bg-rose-50 hover:bg-rose-100 border border-rose-200/80 rounded-xl transition-colors whitespace-nowrap"
             >
               <LogOut className="w-3.5 h-3.5" />
-              Sign Out
+              <span>Logout</span>
             </button>
           </div>
         </header>
 
-        <main className="flex-1 p-4 sm:p-8 max-w-[1320px] w-full mx-auto print:p-0 print:max-w-none">
+        <main className="flex-1 p-4 sm:p-8 max-w-[1340px] w-full mx-auto print:p-0 print:max-w-none">
           {children}
         </main>
       </div>

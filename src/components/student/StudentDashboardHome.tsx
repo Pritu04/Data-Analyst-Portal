@@ -14,16 +14,16 @@ import {
   Award,
   BarChart2,
   BarChart3,
-  BookOpen,
   Calendar,
   CheckCircle2,
-  ClipboardCheck,
   Code2,
   Database,
   FileSpreadsheet,
-  FolderKanban,
+  LayoutGrid,
   Megaphone,
+  ShieldCheck,
   Sigma,
+  User,
 } from 'lucide-react';
 import {
   Announcement,
@@ -75,6 +75,8 @@ export function StudentDashboardHome({
 }: StudentDashboardHomeProps) {
   const [chartMetric, setChartMetric] = useState<'pct' | 'lessons'>('pct');
 
+  const firstName = (profile.fullName || 'Student').trim().split(/\s+/)[0] || 'Student';
+
   const completedLessonIds = useMemo(
     () => new Set(lessonProgress.filter((p) => p.completed).map((p) => p.lessonId)),
     [lessonProgress]
@@ -95,7 +97,6 @@ export function StudentDashboardHome({
       (sub.status === 'Submitted' || sub.status === 'Under Review' || sub.status === 'Evaluated')
     );
   }).length;
-  const pendingAsgnsCount = Math.max(0, assignments.length - completedAsgnsCount);
 
   const completedProjectsCount = projects.filter((p) =>
     projectSubmissions.some(
@@ -141,12 +142,10 @@ export function StudentDashboardHome({
       ...buildTrackStats('excel_mod_'),
       icon: FileSpreadsheet,
       hexColor: '#10b981',
-      cardStyle:
-        'bg-gradient-to-b from-emerald-50/70 via-white to-white border-slate-200/90 border-t-2 border-t-emerald-500 hover:border-emerald-400',
-      iconTile: 'bg-emerald-600 text-white',
+      iconTile: 'bg-emerald-50 text-emerald-600',
       accentText: 'text-emerald-700',
       barClass: 'bg-gradient-to-r from-emerald-500 to-teal-500',
-      ctaChip: 'bg-emerald-50 text-emerald-800 group-hover:bg-emerald-600 group-hover:text-white',
+      ctaChip: 'bg-emerald-50 text-emerald-700 group-hover:bg-emerald-600 group-hover:text-white',
       ctaLabel: 'Open Course',
     },
     {
@@ -157,13 +156,11 @@ export function StudentDashboardHome({
       ctaTrackName: 'SQL Track',
       ...buildTrackStats('sql_mod_'),
       icon: Database,
-      hexColor: '#4f46e5',
-      cardStyle:
-        'bg-gradient-to-b from-indigo-50/70 via-white to-white border-slate-200/90 border-t-2 border-t-indigo-500 hover:border-indigo-400',
-      iconTile: 'bg-indigo-600 text-white',
-      accentText: 'text-indigo-700',
-      barClass: 'bg-gradient-to-r from-indigo-500 to-blue-500',
-      ctaChip: 'bg-indigo-50 text-indigo-800 group-hover:bg-indigo-600 group-hover:text-white',
+      hexColor: '#2563eb',
+      iconTile: 'bg-blue-50 text-blue-600',
+      accentText: 'text-blue-700',
+      barClass: 'bg-gradient-to-r from-blue-600 to-indigo-500',
+      ctaChip: 'bg-blue-50 text-blue-700 group-hover:bg-blue-600 group-hover:text-white',
       ctaLabel: 'Open Track',
     },
     {
@@ -175,12 +172,10 @@ export function StudentDashboardHome({
       ...buildTrackStats('stats_mod_'),
       icon: Sigma,
       hexColor: '#8b5cf6',
-      cardStyle:
-        'bg-gradient-to-b from-violet-50/70 via-white to-white border-slate-200/90 border-t-2 border-t-violet-500 hover:border-violet-400',
-      iconTile: 'bg-violet-600 text-white',
+      iconTile: 'bg-violet-50 text-violet-600',
       accentText: 'text-violet-700',
       barClass: 'bg-gradient-to-r from-violet-500 to-purple-500',
-      ctaChip: 'bg-violet-50 text-violet-800 group-hover:bg-violet-600 group-hover:text-white',
+      ctaChip: 'bg-violet-50 text-violet-700 group-hover:bg-violet-600 group-hover:text-white',
       ctaLabel: 'Open Track',
     },
     {
@@ -192,12 +187,10 @@ export function StudentDashboardHome({
       ...buildTrackStats('pbi_mod_'),
       icon: BarChart2,
       hexColor: '#f59e0b',
-      cardStyle:
-        'bg-gradient-to-b from-amber-50/75 via-white to-white border-slate-200/90 border-t-2 border-t-amber-500 hover:border-amber-400',
-      iconTile: 'bg-amber-500 text-white',
+      iconTile: 'bg-amber-50 text-amber-600',
       accentText: 'text-amber-700',
       barClass: 'bg-gradient-to-r from-amber-500 to-orange-500',
-      ctaChip: 'bg-amber-50 text-amber-900 group-hover:bg-amber-500 group-hover:text-white',
+      ctaChip: 'bg-amber-50 text-amber-800 group-hover:bg-amber-500 group-hover:text-white',
       ctaLabel: 'Open Course',
     },
     {
@@ -209,12 +202,10 @@ export function StudentDashboardHome({
       ...buildTrackStats('tab_mod_'),
       icon: BarChart3,
       hexColor: '#14b8a6',
-      cardStyle:
-        'bg-gradient-to-b from-teal-50/70 via-white to-white border-slate-200/90 border-t-2 border-t-teal-500 hover:border-teal-400',
-      iconTile: 'bg-teal-600 text-white',
+      iconTile: 'bg-teal-50 text-teal-600',
       accentText: 'text-teal-700',
       barClass: 'bg-gradient-to-r from-teal-500 to-cyan-500',
-      ctaChip: 'bg-teal-50 text-teal-800 group-hover:bg-teal-600 group-hover:text-white',
+      ctaChip: 'bg-teal-50 text-teal-700 group-hover:bg-teal-600 group-hover:text-white',
       ctaLabel: 'Open Track',
     },
     {
@@ -226,12 +217,10 @@ export function StudentDashboardHome({
       ...buildTrackStats('py_mod_'),
       icon: Code2,
       hexColor: '#0ea5e9',
-      cardStyle:
-        'bg-gradient-to-b from-sky-50/75 via-white to-white border-slate-200/90 border-t-2 border-t-sky-500 hover:border-sky-400',
-      iconTile: 'bg-sky-600 text-white',
+      iconTile: 'bg-sky-50 text-sky-600',
       accentText: 'text-sky-700',
       barClass: 'bg-gradient-to-r from-sky-500 to-blue-500',
-      ctaChip: 'bg-sky-50 text-sky-800 group-hover:bg-sky-600 group-hover:text-white',
+      ctaChip: 'bg-sky-50 text-sky-700 group-hover:bg-sky-600 group-hover:text-white',
       ctaLabel: 'Open Course',
     },
   ]
@@ -273,23 +262,40 @@ export function StudentDashboardHome({
   }));
 
   // SVG Radial ring math
-  const ringRadius = 38;
+  const ringRadius = 32;
   const ringCircumference = 2 * Math.PI * ringRadius;
   const ringOffset = ringCircumference * (1 - overallProgress / 100);
 
   return (
     <div className="space-y-6">
-      {/* Oceanic Indigo & Emerald Hero Deck */}
-      <section className="rounded-2xl bg-gradient-to-br from-[#0f172a] via-[#1e1b4b] to-[#0d3b4c] text-white border border-indigo-900/60 p-6 sm:p-7">
-        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-6">
-          <div className="max-w-2xl">
-            <div className="text-xs font-medium text-cyan-200/90">
-              {profile.collegeName} · {profile.internshipStatus}
-            </div>
-            <h2 className="font-display text-2xl sm:text-[28px] font-bold text-white tracking-tight mt-1.5 text-balance">
-              Welcome back, {profile.fullName}
+      {/* Royal-Blue Hero Banner matching Reference Dashboard */}
+      <section
+        className="rounded-2xl p-6 sm:p-8 text-white relative overflow-hidden shadow-[0_14px_36px_rgba(22,73,200,0.22)]"
+        style={{
+          background:
+            'linear-gradient(135deg, #1649c8 0%, #1d5de6 55%, #2563eb 100%)',
+        }}
+      >
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0"
+          style={{
+            backgroundImage:
+              'linear-gradient(to right, rgba(255,255,255,0.06) 1px, transparent 1px), linear-gradient(to bottom, rgba(255,255,255,0.06) 1px, transparent 1px)',
+            backgroundSize: '42px 42px',
+          }}
+        />
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -right-16 -top-16 w-72 h-72 rounded-full bg-sky-300/20 blur-3xl"
+        />
+
+        <div className="relative z-10 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-8">
+          <div className="flex-1 max-w-2xl">
+            <h2 className="font-display text-2xl sm:text-[32px] font-extrabold tracking-tight text-white leading-tight">
+              Welcome back, {firstName}!
             </h2>
-            <p className="text-sm text-indigo-100/85 mt-2 leading-relaxed max-w-xl">
+            <p className="text-sm text-blue-100/90 mt-2 leading-relaxed max-w-xl">
               Continue through all 6 specialized Data Analyst tracks with hands-on SQL, Excel,
               statistics, BI dashboards, and Python labs.
             </p>
@@ -298,15 +304,15 @@ export function StudentDashboardHome({
               <button
                 type="button"
                 onClick={() => onNavigate(nextTrack.id)}
-                className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-slate-950 bg-gradient-to-r from-emerald-400 to-teal-300 hover:from-emerald-300 hover:to-teal-200 rounded-xl transition-all whitespace-nowrap shrink-0"
+                className="cursor-pointer inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-blue-700 bg-white hover:bg-blue-50 rounded-xl shadow-md transition-colors whitespace-nowrap"
               >
-                Continue {nextTrack.ctaTrackName}
+                <span>Continue {nextTrack.ctaTrackName}</span>
                 <ArrowRight className="w-4 h-4" />
               </button>
               <button
                 type="button"
                 onClick={() => onNavigate('progress')}
-                className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium text-white bg-white/10 hover:bg-white/15 border border-white/20 rounded-xl transition-colors whitespace-nowrap shrink-0"
+                className="cursor-pointer inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-white/15 hover:bg-white/25 border border-white/25 rounded-xl transition-colors whitespace-nowrap"
               >
                 My Progress
               </button>
@@ -314,82 +320,83 @@ export function StudentDashboardHome({
                 <button
                   type="button"
                   onClick={() => onNavigate('certificate')}
-                  className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium text-amber-200 bg-amber-400/15 hover:bg-amber-400/25 border border-amber-300/35 rounded-xl transition-colors whitespace-nowrap shrink-0"
+                  className="cursor-pointer inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold text-amber-100 bg-amber-400/20 hover:bg-amber-400/30 border border-amber-300/40 rounded-xl transition-colors whitespace-nowrap"
                 >
                   <Award className="w-4 h-4" />
                   Certificate
                 </button>
               )}
             </div>
+
+            {/* 3 Translucent Glass Stat Tiles */}
+            <div className="mt-6 grid grid-cols-1 sm:grid-cols-3 gap-3 max-w-xl">
+              <div className="rounded-xl bg-white/12 border border-white/20 backdrop-blur-sm px-4 py-3">
+                <div className="text-[11px] font-medium text-blue-100/85">Account Status</div>
+                <div className="text-base font-bold text-white mt-0.5">
+                  {profile.internshipStatus || 'Active'}
+                </div>
+              </div>
+              <div className="rounded-xl bg-white/12 border border-white/20 backdrop-blur-sm px-4 py-3">
+                <div className="text-[11px] font-medium text-blue-100/85">Overall Progress</div>
+                <div className="text-base font-bold text-white mt-0.5 tabular-nums">
+                  {overallProgress}%
+                </div>
+              </div>
+              <div className="rounded-xl bg-white/12 border border-white/20 backdrop-blur-sm px-4 py-3">
+                <div className="text-[11px] font-medium text-blue-100/85">Student Workspace</div>
+                <div className="text-base font-bold text-white mt-0.5 tabular-nums">
+                  {tracks.length} Tracks Ready
+                </div>
+              </div>
+            </div>
           </div>
 
-          {/* Readiness Gauge Card */}
-          <div className="bg-white/10 backdrop-blur-xs border border-white/15 rounded-xl p-5 lg:w-[348px] shrink-0">
-            <div className="flex items-center gap-4">
-              <div className="relative w-24 h-24 shrink-0 flex items-center justify-center">
-                <svg className="w-24 h-24 -rotate-90" viewBox="0 0 96 96" aria-hidden="true">
-                  <defs>
-                    <linearGradient id="studentReadinessGrad" x1="0" y1="0" x2="1" y2="1">
-                      <stop offset="0%" stopColor="#34d399" />
-                      <stop offset="100%" stopColor="#38bdf8" />
-                    </linearGradient>
-                  </defs>
+          {/* Right Stacked Frosted Glass Cards with Live Readiness Ring */}
+          <div className="hidden lg:flex items-center justify-center relative w-64 h-44 shrink-0 mr-2">
+            <div
+              aria-hidden="true"
+              className="absolute w-48 h-32 rounded-2xl bg-white/10 border border-white/15 translate-x-7 -translate-y-5 rotate-6"
+            />
+            <div
+              aria-hidden="true"
+              className="absolute w-48 h-32 rounded-2xl bg-white/15 border border-white/20 translate-x-3 -translate-y-2 rotate-3"
+            />
+            <div className="relative w-48 h-32 rounded-2xl bg-white/20 border border-white/30 backdrop-blur-md shadow-xl flex items-center gap-3.5 px-4">
+              <div className="relative w-20 h-20 shrink-0 flex items-center justify-center">
+                <svg className="w-20 h-20 -rotate-90" viewBox="0 0 80 80" aria-hidden="true">
                   <circle
-                    cx="48"
-                    cy="48"
+                    cx="40"
+                    cy="40"
                     r={ringRadius}
                     fill="none"
-                    stroke="rgba(255,255,255,0.14)"
-                    strokeWidth="8"
+                    stroke="rgba(255,255,255,0.22)"
+                    strokeWidth="6"
                   />
                   <circle
-                    cx="48"
-                    cy="48"
+                    cx="40"
+                    cy="40"
                     r={ringRadius}
                     fill="none"
-                    stroke="url(#studentReadinessGrad)"
-                    strokeWidth="8"
+                    stroke="#ffffff"
+                    strokeWidth="6"
                     strokeLinecap="round"
                     strokeDasharray={ringCircumference}
                     strokeDashoffset={ringOffset}
                     className="transition-all duration-500"
                   />
                 </svg>
-                <div className="absolute inset-0 flex flex-col items-center justify-center">
-                  <span className="font-mono text-lg font-bold text-white tabular-nums">
-                    {overallProgress}%
-                  </span>
-                </div>
+                <span className="absolute font-mono text-sm font-bold text-white tabular-nums">
+                  {overallProgress}%
+                </span>
               </div>
-
-              <div className="min-w-0 flex-1">
-                <div className="text-xs font-medium text-cyan-200">Internship Completion</div>
-                <div className="text-sm font-semibold text-white mt-0.5">
+              <div className="min-w-0">
+                <div className="text-[11px] font-medium text-blue-100">Readiness</div>
+                <div className="text-xs font-bold text-white leading-snug mt-0.5">
                   {overallProgress >= 80
-                    ? 'Certificate Eligible'
+                    ? 'Certificate Ready'
                     : overallProgress >= 40
                     ? 'Strong Momentum'
-                    : 'Getting Started'}
-                </div>
-                <div className="mt-3 grid grid-cols-3 gap-2 pt-3 border-t border-white/15">
-                  <div>
-                    <div className="font-mono text-sm font-bold text-white tabular-nums">
-                      {completedLessonsCount}/{lessons.length}
-                    </div>
-                    <div className="text-[11px] text-indigo-200/80">Lessons</div>
-                  </div>
-                  <div>
-                    <div className="font-mono text-sm font-bold text-white tabular-nums">
-                      {completedAsgnsCount}/{assignments.length}
-                    </div>
-                    <div className="text-[11px] text-indigo-200/80">Tasks</div>
-                  </div>
-                  <div>
-                    <div className="font-mono text-sm font-bold text-emerald-300 tabular-nums">
-                      {quizAttempts.length > 0 ? `${avgQuizScore}%` : '—'}
-                    </div>
-                    <div className="text-[11px] text-indigo-200/80">Quiz</div>
-                  </div>
+                    : 'Track Active'}
                 </div>
               </div>
             </div>
@@ -397,34 +404,28 @@ export function StudentDashboardHome({
         </div>
       </section>
 
-      {/* 4-Step Internship KPI & Pathway Grid */}
-      <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      {/* 3 Signature Top-Accent White Metric Cards */}
+      <section className="grid grid-cols-1 md:grid-cols-3 gap-5">
         <button
           type="button"
           onClick={() => onNavigate(nextTrack.id)}
-          className="text-left bg-gradient-to-b from-sky-50/75 via-white to-white border border-slate-200/90 border-t-2 border-t-sky-500 hover:border-sky-400 rounded-xl p-5 transition-colors group"
+          className="cursor-pointer text-left bg-white border border-slate-200/80 hover:border-emerald-300 rounded-2xl p-6 relative overflow-hidden shadow-[0_2px_12px_rgba(15,23,42,0.04)] transition-all"
         >
-          <div className="flex items-center justify-between mb-3">
-            <span className="text-xs font-semibold text-sky-700">01 · Learn</span>
-            <span className="w-8 h-8 rounded-lg bg-sky-600 text-white flex items-center justify-center">
-              <BookOpen className="w-4 h-4" />
+          <div className="h-[3px] bg-emerald-500 absolute top-0 inset-x-0" />
+          <CheckCircle2
+            aria-hidden="true"
+            className="w-24 h-24 text-slate-100 absolute -right-3 -bottom-3 pointer-events-none"
+          />
+          <div className="relative z-10 flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-slate-500">Lesson Completion</span>
+            <span className="w-9 h-9 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
+              <CheckCircle2 className="w-4 h-4" />
             </span>
           </div>
-          <div className="flex items-baseline justify-between gap-2">
-            <span className="text-sm font-semibold text-slate-900 group-hover:text-sky-800">
-              Interactive Tracks
-            </span>
-            <span className="font-mono text-lg font-bold text-sky-700 tabular-nums">
-              {lessonPct}%
-            </span>
+          <div className="relative z-10 font-display text-2xl sm:text-3xl font-bold text-slate-900 mt-3 tabular-nums">
+            {lessonPct}%
           </div>
-          <div className="mt-2.5 w-full h-1.5 bg-sky-100 rounded-full overflow-hidden">
-            <div
-              className="h-full bg-gradient-to-r from-sky-500 to-cyan-500 rounded-full"
-              style={{ width: `${lessonPct}%` }}
-            />
-          </div>
-          <div className="text-xs text-slate-600 mt-2 tabular-nums">
+          <div className="relative z-10 text-xs text-slate-500 mt-1 tabular-nums">
             {completedLessonsCount} of {lessons.length} lessons completed
           </div>
         </button>
@@ -432,107 +433,47 @@ export function StudentDashboardHome({
         <button
           type="button"
           onClick={() => onNavigate('assignments')}
-          className="text-left bg-gradient-to-b from-indigo-50/75 via-white to-white border border-slate-200/90 border-t-2 border-t-indigo-500 hover:border-indigo-400 rounded-xl p-5 transition-colors group"
+          className="cursor-pointer text-left bg-white border border-slate-200/80 hover:border-blue-300 rounded-2xl p-6 relative overflow-hidden shadow-[0_2px_12px_rgba(15,23,42,0.04)] transition-all"
         >
-          <div className="flex items-center justify-between mb-3">
-            <span className="text-xs font-semibold text-indigo-700">02 · Practice</span>
-            <span className="w-8 h-8 rounded-lg bg-indigo-600 text-white flex items-center justify-center">
-              <FileSpreadsheet className="w-4 h-4" />
+          <div className="h-[3px] bg-blue-600 absolute top-0 inset-x-0" />
+          <ShieldCheck
+            aria-hidden="true"
+            className="w-24 h-24 text-slate-100 absolute -right-3 -bottom-3 pointer-events-none"
+          />
+          <div className="relative z-10 flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-slate-500">Assignments &amp; Projects</span>
+            <span className="w-9 h-9 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center shrink-0">
+              <ShieldCheck className="w-4 h-4" />
             </span>
           </div>
-          <div className="flex items-baseline justify-between gap-2">
-            <span className="text-sm font-semibold text-slate-900 group-hover:text-indigo-800">
-              Assignments
-            </span>
-            <span className="font-mono text-lg font-bold text-indigo-700 tabular-nums">
-              {completedAsgnsCount}/{assignments.length}
-            </span>
+          <div className="relative z-10 font-display text-2xl sm:text-3xl font-bold text-slate-900 mt-3 tabular-nums">
+            {completedAsgnsCount}/{assignments.length} Tasks
           </div>
-          <div className="mt-2.5 w-full h-1.5 bg-indigo-100 rounded-full overflow-hidden">
-            <div
-              className="h-full bg-gradient-to-r from-indigo-500 to-violet-500 rounded-full"
-              style={{
-                width: `${
-                  assignments.length > 0
-                    ? Math.round((completedAsgnsCount / assignments.length) * 100)
-                    : 0
-                }%`,
-              }}
-            />
-          </div>
-          <div className="text-xs text-slate-600 mt-2 tabular-nums">
-            {pendingAsgnsCount === 0
-              ? 'All assignments submitted'
-              : `${pendingAsgnsCount} pending submission`}
-          </div>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => onNavigate('projects')}
-          className="text-left bg-gradient-to-b from-emerald-50/75 via-white to-white border border-slate-200/90 border-t-2 border-t-emerald-500 hover:border-emerald-400 rounded-xl p-5 transition-colors group"
-        >
-          <div className="flex items-center justify-between mb-3">
-            <span className="text-xs font-semibold text-emerald-700">03 · Build</span>
-            <span className="w-8 h-8 rounded-lg bg-emerald-600 text-white flex items-center justify-center">
-              <FolderKanban className="w-4 h-4" />
-            </span>
-          </div>
-          <div className="flex items-baseline justify-between gap-2">
-            <span className="text-sm font-semibold text-slate-900 group-hover:text-emerald-800">
-              Capstone Projects
-            </span>
-            <span className="font-mono text-lg font-bold text-emerald-700 tabular-nums">
-              {completedProjectsCount}/{projects.length}
-            </span>
-          </div>
-          <div className="mt-2.5 w-full h-1.5 bg-emerald-100 rounded-full overflow-hidden">
-            <div
-              className="h-full bg-gradient-to-r from-emerald-500 to-teal-500 rounded-full"
-              style={{
-                width: `${
-                  projects.length > 0
-                    ? Math.round((completedProjectsCount / projects.length) * 100)
-                    : 0
-                }%`,
-              }}
-            />
-          </div>
-          <div className="text-xs text-slate-600 mt-2 tabular-nums">
-            {projects.length - completedProjectsCount} remaining to complete
+          <div className="relative z-10 text-xs text-slate-500 mt-1 tabular-nums">
+            {completedProjectsCount}/{projects.length} capstone projects submitted
           </div>
         </button>
 
         <button
           type="button"
           onClick={() => onNavigate('assessments')}
-          className="text-left bg-gradient-to-b from-amber-50/75 via-white to-white border border-slate-200/90 border-t-2 border-t-amber-500 hover:border-amber-400 rounded-xl p-5 transition-colors group"
+          className="cursor-pointer text-left bg-white border border-slate-200/80 hover:border-violet-300 rounded-2xl p-6 relative overflow-hidden shadow-[0_2px_12px_rgba(15,23,42,0.04)] transition-all"
         >
-          <div className="flex items-center justify-between mb-3">
-            <span className="text-xs font-semibold text-amber-700">04 · Verify</span>
-            <span className="w-8 h-8 rounded-lg bg-amber-500 text-white flex items-center justify-center">
-              {overallProgress >= 80 ? (
-                <Award className="w-4 h-4" />
-              ) : (
-                <ClipboardCheck className="w-4 h-4" />
-              )}
+          <div className="h-[3px] bg-violet-600 absolute top-0 inset-x-0" />
+          <LayoutGrid
+            aria-hidden="true"
+            className="w-24 h-24 text-slate-100 absolute -right-3 -bottom-3 pointer-events-none"
+          />
+          <div className="relative z-10 flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-slate-500">Quiz Performance</span>
+            <span className="w-9 h-9 rounded-xl bg-violet-50 text-violet-600 flex items-center justify-center shrink-0">
+              <LayoutGrid className="w-4 h-4" />
             </span>
           </div>
-          <div className="flex items-baseline justify-between gap-2">
-            <span className="text-sm font-semibold text-slate-900 group-hover:text-amber-800">
-              Quizzes &amp; Eval
-            </span>
-            <span className="font-mono text-lg font-bold text-amber-700 tabular-nums">
-              {quizAttempts.length > 0 ? `${avgQuizScore}%` : '—'}
-            </span>
+          <div className="relative z-10 font-display text-2xl sm:text-3xl font-bold text-slate-900 mt-3 tabular-nums">
+            {quizAttempts.length > 0 ? `${avgQuizScore}%` : 'Ready'}
           </div>
-          <div className="mt-2.5 w-full h-1.5 bg-amber-100 rounded-full overflow-hidden">
-            <div
-              className="h-full bg-gradient-to-r from-amber-500 to-orange-500 rounded-full"
-              style={{ width: `${quizAttempts.length > 0 ? avgQuizScore : 0}%` }}
-            />
-          </div>
-          <div className="text-xs text-slate-600 mt-2 tabular-nums">
+          <div className="relative z-10 text-xs text-slate-500 mt-1 tabular-nums">
             {quizAttempts.length > 0
               ? `${quizAttempts.length} checkpoint quiz${quizAttempts.length === 1 ? '' : 'zes'} logged`
               : 'Take your first checkpoint quiz'}
@@ -540,19 +481,90 @@ export function StudentDashboardHome({
         </button>
       </section>
 
-      {/* Main 12-Col Analytics & Track Workspace */}
+      {/* Main 12-Col Learning Workspace & Account Panel */}
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* Left 7 Columns: Skill Mastery Chart + 6 Track Cards */}
+        {/* Left 7 Columns: Learning Modules + Skill Track Mastery Chart */}
         <div className="lg:col-span-7 space-y-6">
+          {/* Learning Track Modules Card */}
+          <div className="bg-white border border-slate-200/80 rounded-2xl p-6 shadow-[0_2px_12px_rgba(15,23,42,0.04)]">
+            <div className="flex flex-wrap items-start justify-between gap-3 mb-5">
+              <div>
+                <h3 className="font-display text-base font-bold text-slate-900">
+                  Student Learning Modules
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Your 6-track Data Analyst curriculum and interactive lab workspace
+                </p>
+              </div>
+              <span className="px-3 py-1 rounded-full bg-blue-50 border border-blue-100 text-[10px] font-bold tracking-wider uppercase text-blue-600">
+                Student Portal
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              {tracks.map((track) => {
+                const Icon = track.icon;
+                return (
+                  <button
+                    key={track.id}
+                    type="button"
+                    onClick={() => onNavigate(track.id)}
+                    className="cursor-pointer text-left border border-slate-200/80 bg-slate-50/50 hover:bg-blue-50/40 hover:border-blue-300 rounded-xl p-4.5 transition-all group flex flex-col justify-between"
+                  >
+                    <div>
+                      <div className="flex items-start justify-between gap-3 mb-3">
+                        <span
+                          className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${track.iconTile}`}
+                        >
+                          <Icon className="w-5 h-5" />
+                        </span>
+                        <span
+                          className={`text-sm font-mono font-bold tabular-nums ${track.accentText}`}
+                        >
+                          {track.pct}%
+                        </span>
+                      </div>
+
+                      <div className="text-sm font-bold text-slate-900 leading-snug">
+                        {track.title}
+                      </div>
+                      <div className="text-xs text-slate-500 mt-1">{track.subtitle}</div>
+                    </div>
+
+                    <div className="mt-4 pt-3 border-t border-slate-200/70">
+                      <div className="w-full h-1.5 bg-slate-200/70 rounded-full overflow-hidden mb-3">
+                        <div
+                          className={`h-full rounded-full transition-all ${track.barClass}`}
+                          style={{ width: `${track.pct}%` }}
+                        />
+                      </div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs text-slate-600 font-mono tabular-nums">
+                          {track.completedCount}/{track.totalCount} lessons
+                        </span>
+                        <span
+                          className={`inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${track.ctaChip}`}
+                        >
+                          {track.ctaLabel}
+                          <ArrowRight className="w-3.5 h-3.5" />
+                        </span>
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           {/* Skill Track Mastery Chart */}
           {trackChartData.length > 0 && (
-            <div className="bg-white border border-slate-200/90 rounded-xl overflow-hidden">
-              <div className="px-6 py-4 bg-gradient-to-r from-indigo-50/75 via-sky-50/45 to-white border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
+            <div className="bg-white border border-slate-200/80 rounded-2xl overflow-hidden shadow-[0_2px_12px_rgba(15,23,42,0.04)]">
+              <div className="px-6 py-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h3 className="font-display text-base font-bold text-slate-900">
                     Skill Track Mastery
                   </h3>
-                  <p className="text-xs text-slate-600 mt-0.5 tabular-nums">
+                  <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
                     {completedLessonsCount} of {lessons.length} total lessons completed across{' '}
                     {tracks.length} tracks
                   </p>
@@ -562,9 +574,9 @@ export function StudentDashboardHome({
                   <button
                     type="button"
                     onClick={() => setChartMetric('pct')}
-                    className={`px-2.5 py-1 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
+                    className={`cursor-pointer px-2.5 py-1 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
                       chartMetric === 'pct'
-                        ? 'bg-indigo-600 text-white'
+                        ? 'bg-blue-600 text-white'
                         : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >
@@ -573,9 +585,9 @@ export function StudentDashboardHome({
                   <button
                     type="button"
                     onClick={() => setChartMetric('lessons')}
-                    className={`px-2.5 py-1 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
+                    className={`cursor-pointer px-2.5 py-1 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
                       chartMetric === 'lessons'
-                        ? 'bg-indigo-600 text-white'
+                        ? 'bg-blue-600 text-white'
                         : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >
@@ -650,89 +662,79 @@ export function StudentDashboardHome({
               </div>
             </div>
           )}
-
-          {/* Learning Tracks Grid */}
-          <div className="space-y-3.5">
-            <div className="flex items-center justify-between">
-              <h3 className="font-display text-base font-bold text-slate-900">Learning Tracks</h3>
-              <span className="text-xs font-medium text-indigo-700 tabular-nums">
-                {tracks.length} specialized tracks
-              </span>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              {tracks.map((track) => {
-                const Icon = track.icon;
-                return (
-                  <button
-                    key={track.id}
-                    type="button"
-                    onClick={() => onNavigate(track.id)}
-                    className={`text-left border rounded-xl p-5 transition-all group flex flex-col justify-between ${track.cardStyle}`}
-                  >
-                    <div>
-                      <div className="flex items-start justify-between gap-3 mb-3.5">
-                        <span
-                          className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${track.iconTile}`}
-                        >
-                          <Icon className="w-5 h-5" />
-                        </span>
-                        <span
-                          className={`text-sm font-mono font-bold tabular-nums ${track.accentText}`}
-                        >
-                          {track.pct}%
-                        </span>
-                      </div>
-
-                      <div className="text-sm font-bold text-slate-900 leading-snug">
-                        {track.title}
-                      </div>
-                      <div className="text-xs text-slate-600 mt-1">{track.subtitle}</div>
-                    </div>
-
-                    <div className="mt-4 pt-3.5 border-t border-slate-200/70">
-                      <div className="w-full h-1.5 bg-slate-200/70 rounded-full overflow-hidden mb-3">
-                        <div
-                          className={`h-full rounded-full transition-all ${track.barClass}`}
-                          style={{ width: `${track.pct}%` }}
-                        />
-                      </div>
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs text-slate-600 font-mono tabular-nums">
-                          {track.completedCount}/{track.totalCount} lessons
-                        </span>
-                        <span
-                          className={`inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${track.ctaChip}`}
-                        >
-                          {track.ctaLabel}
-                          <ArrowRight className="w-3.5 h-3.5" />
-                        </span>
-                      </div>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
         </div>
 
-        {/* Right 5 Columns: Action Queue, Cohort Standings, Updates */}
+        {/* Right 5 Columns: Account Card, Leaderboard, Assignments, Announcements */}
         <div className="lg:col-span-5 space-y-6">
+          {/* Dark Royal-Blue My Account Information Card */}
+          <div
+            className="rounded-2xl p-6 text-white relative overflow-hidden shadow-[0_12px_30px_rgba(14,45,125,0.22)]"
+            style={{
+              background:
+                'linear-gradient(145deg, #0d2b7a 0%, #1542b3 55%, #1d57db 100%)',
+            }}
+          >
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute -right-10 -bottom-10 w-44 h-44 rounded-full bg-sky-400/15 blur-2xl"
+            />
+            <div className="relative z-10">
+              <h3 className="font-display text-base font-bold text-white">
+                My Account Information
+              </h3>
+              <p className="text-xs text-blue-100/80 mt-0.5">
+                Your registered student account details
+              </p>
+
+              <div className="mt-4 space-y-2.5 text-xs">
+                <div className="flex items-center justify-between gap-3 py-1.5 border-b border-white/15">
+                  <span className="text-blue-200/80">Full Name</span>
+                  <span className="font-semibold text-white truncate">{profile.fullName}</span>
+                </div>
+                <div className="flex items-center justify-between gap-3 py-1.5 border-b border-white/15">
+                  <span className="text-blue-200/80">College</span>
+                  <span className="font-semibold text-white truncate">
+                    {profile.collegeName || '—'}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-3 py-1.5 border-b border-white/15">
+                  <span className="text-blue-200/80">Degree</span>
+                  <span className="font-semibold text-white truncate">
+                    {profile.degree || '—'} ({profile.graduationYear})
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-3 py-1.5">
+                  <span className="text-blue-200/80">Internship Status</span>
+                  <span className="font-semibold text-sky-200">{profile.internshipStatus}</span>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => onNavigate('profile')}
+                className="cursor-pointer mt-5 w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold text-blue-700 bg-white hover:bg-blue-50 rounded-xl shadow-sm transition-colors"
+              >
+                <User className="w-3.5 h-3.5" />
+                <span>Manage Profile</span>
+              </button>
+            </div>
+          </div>
+
           {/* Up Next: Assignments */}
-          <div className="bg-white border border-slate-200/90 rounded-xl overflow-hidden">
-            <div className="px-6 py-4 bg-gradient-to-r from-sky-50/80 via-blue-50/45 to-white border-b border-slate-100 flex items-center justify-between gap-3">
+          <div className="bg-white border border-slate-200/80 rounded-2xl overflow-hidden shadow-[0_2px_12px_rgba(15,23,42,0.04)]">
+            <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between gap-3">
               <div className="flex items-center gap-2.5 min-w-0">
-                <span className="w-7 h-7 rounded-lg bg-sky-600 text-white flex items-center justify-center shrink-0">
-                  <FileSpreadsheet className="w-3.5 h-3.5" />
+                <span className="w-8 h-8 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center shrink-0">
+                  <FileSpreadsheet className="w-4 h-4" />
                 </span>
-                <h3 className="text-base font-semibold text-slate-900 truncate">
+                <h3 className="font-display text-base font-bold text-slate-900 truncate">
                   Up Next: Assignments
                 </h3>
               </div>
               <button
                 type="button"
                 onClick={() => onNavigate('assignments')}
-                className="text-xs font-semibold text-sky-700 hover:text-sky-800 whitespace-nowrap shrink-0"
+                className="cursor-pointer text-xs font-semibold text-blue-600 hover:text-blue-700 whitespace-nowrap shrink-0"
               >
                 Open All
               </button>
@@ -757,7 +759,7 @@ export function StudentDashboardHome({
                         key={a.id}
                         type="button"
                         onClick={() => onNavigate('assignments')}
-                        className="w-full text-left py-3 first:pt-1 last:pb-1 flex items-start justify-between gap-3 hover:bg-sky-50/40 rounded-lg px-2 -mx-2 transition-colors"
+                        className="cursor-pointer w-full text-left py-3 first:pt-1 last:pb-1 flex items-start justify-between gap-3 hover:bg-blue-50/40 rounded-lg px-2 -mx-2 transition-colors"
                       >
                         <div className="min-w-0">
                           <div className="text-sm font-medium text-slate-900 truncate">
@@ -767,7 +769,7 @@ export function StudentDashboardHome({
                             <span>Module {a.weekNumber}</span>
                             <span aria-hidden="true">·</span>
                             <span className="inline-flex items-center gap-1">
-                              <Calendar className="w-3 h-3 text-sky-600" /> Due {a.dueDate}
+                              <Calendar className="w-3 h-3 text-blue-600" /> Due {a.dueDate}
                             </span>
                           </div>
                         </div>
@@ -791,18 +793,20 @@ export function StudentDashboardHome({
           />
 
           {/* Announcements */}
-          <div className="bg-white border border-slate-200/90 rounded-xl overflow-hidden">
-            <div className="px-6 py-4 bg-gradient-to-r from-indigo-50/80 via-violet-50/45 to-white border-b border-slate-100 flex items-center justify-between gap-3">
+          <div className="bg-white border border-slate-200/80 rounded-2xl overflow-hidden shadow-[0_2px_12px_rgba(15,23,42,0.04)]">
+            <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between gap-3">
               <div className="flex items-center gap-2.5 min-w-0">
-                <span className="w-7 h-7 rounded-lg bg-indigo-600 text-white flex items-center justify-center shrink-0">
-                  <Megaphone className="w-3.5 h-3.5" />
+                <span className="w-8 h-8 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0">
+                  <Megaphone className="w-4 h-4" />
                 </span>
-                <h3 className="text-base font-semibold text-slate-900 truncate">Announcements</h3>
+                <h3 className="font-display text-base font-bold text-slate-900 truncate">
+                  Announcements
+                </h3>
               </div>
               <button
                 type="button"
                 onClick={() => onNavigate('announcements')}
-                className="text-xs font-semibold text-indigo-700 hover:text-indigo-800 whitespace-nowrap shrink-0"
+                className="cursor-pointer text-xs font-semibold text-blue-600 hover:text-blue-700 whitespace-nowrap shrink-0"
               >
                 View All
               </button>
@@ -814,7 +818,7 @@ export function StudentDashboardHome({
                 <div className="divide-y divide-slate-100">
                   {sortedAnnouncements.map((ann) => (
                     <div key={ann.id} className="py-3 first:pt-1 last:pb-1">
-                      <div className="text-xs font-semibold text-indigo-700 mb-0.5">
+                      <div className="text-xs font-semibold text-blue-600 mb-0.5">
                         {ann.category}
                         {ann.isPinned ? ' · Pinned' : ''}
                       </div>
@@ -829,20 +833,20 @@ export function StudentDashboardHome({
 
           {/* Mentor Feedback (only shown when evaluations exist) */}
           {recentEvaluations.length > 0 && (
-            <div className="bg-white border border-slate-200/90 rounded-xl overflow-hidden">
-              <div className="px-6 py-4 bg-gradient-to-r from-emerald-50/80 via-teal-50/45 to-white border-b border-slate-100 flex items-center justify-between gap-3">
+            <div className="bg-white border border-slate-200/80 rounded-2xl overflow-hidden shadow-[0_2px_12px_rgba(15,23,42,0.04)]">
+              <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between gap-3">
                 <div className="flex items-center gap-2.5 min-w-0">
-                  <span className="w-7 h-7 rounded-lg bg-emerald-600 text-white flex items-center justify-center shrink-0">
-                    <Award className="w-3.5 h-3.5" />
+                  <span className="w-8 h-8 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
+                    <Award className="w-4 h-4" />
                   </span>
-                  <h3 className="text-base font-semibold text-slate-900 truncate">
+                  <h3 className="font-display text-base font-bold text-slate-900 truncate">
                     Recent Mentor Feedback
                   </h3>
                 </div>
                 <button
                   type="button"
                   onClick={() => onNavigate('progress')}
-                  className="text-xs font-semibold text-emerald-700 hover:text-emerald-800 whitespace-nowrap shrink-0"
+                  className="cursor-pointer text-xs font-semibold text-blue-600 hover:text-blue-700 whitespace-nowrap shrink-0"
                 >
                   Details
                 </button>

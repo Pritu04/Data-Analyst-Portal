@@ -15,15 +15,17 @@ import {
   ArrowRight,
   Award,
   BarChart3,
+  BookOpen,
   CheckCircle2,
   CheckSquare,
-  ClipboardList,
   Clock,
-  GraduationCap,
   Layers,
-  TrendingUp,
+  LayoutGrid,
+  Settings,
+  ShieldCheck,
   Users,
 } from 'lucide-react';
+import { useAuth } from '../../context/AuthContext';
 import {
   Assignment,
   AssignmentSubmission,
@@ -71,9 +73,12 @@ export function AdminDashboardHome({
   quizAttempts,
   onNavigate,
 }: AdminDashboardHomeProps) {
+  const { profile } = useAuth();
   const [chartView, setChartView] = useState<'track' | 'week'>('track');
   const [pipelineView, setPipelineView] = useState<'cohort' | 'grading'>('cohort');
   const [queueFilter, setQueueFilter] = useState<'all' | 'Assignment' | 'Project'>('all');
+
+  const firstName = (profile?.fullName || 'Administrator').trim().split(/\s+/)[0] || 'Administrator';
 
   const totalStudents = students.length;
   const activeInterns = students.filter((s) => s.internshipStatus === 'Active').length;
@@ -92,7 +97,6 @@ export function AdminDashboardHome({
   const submittedOrEvalCount = assignmentSubmissions.filter(
     (s) => s.status === 'Submitted' || s.status === 'Under Review' || s.status === 'Evaluated'
   ).length;
-  const pendingAssignmentsCount = Math.max(0, expectedTotalSubmissions - submittedOrEvalCount);
 
   const evalPercentages = evaluations.map((e) =>
     e.maxMarks > 0 ? Math.round((e.marks / e.maxMarks) * 100) : 0
@@ -150,7 +154,7 @@ export function AdminDashboardHome({
         rate,
         completed,
         expected,
-        color: '#3b82f6',
+        color: '#2563eb',
         hasModules: true,
       });
     }
@@ -195,7 +199,7 @@ export function AdminDashboardHome({
   const activeBarData = chartView === 'track' ? trackCompletionData : weekCompletionData;
 
   const cohortPieData = [
-    { name: 'Active', value: activeInterns, color: '#0ea5e9' },
+    { name: 'Active', value: activeInterns, color: '#2563eb' },
     { name: 'Completed', value: completedInternships, color: '#10b981' },
     { name: 'Other / Pending', value: otherStatusStudents, color: '#94a3b8' },
   ].filter((d) => d.value > 0);
@@ -213,7 +217,7 @@ export function AdminDashboardHome({
   const gradingPieData = [
     { name: 'Evaluated', value: evaluatedDeliverablesCount, color: '#10b981' },
     { name: 'Awaiting Review', value: awaitingDeliverablesCount, color: '#f59e0b' },
-    { name: 'Draft / Resubmit', value: draftOrResubmitCount, color: '#6366f1' },
+    { name: 'Draft / Resubmit', value: draftOrResubmitCount, color: '#2563eb' },
   ].filter((d) => d.value > 0);
 
   const activePieData = pipelineView === 'cohort' ? cohortPieData : gradingPieData;
@@ -256,150 +260,316 @@ export function AdminDashboardHome({
       ? Math.round(quizAttempts.reduce((acc, q) => acc + q.percentage, 0) / quizAttempts.length)
       : 0;
 
-  const kpiCards = [
+  const managementModules = [
     {
-      label: 'Registered Students',
-      value: totalStudents,
-      sub: 'Enrolled cohort',
+      id: 'submissions',
+      title: 'Grading Queue',
+      detail: `${awaitingEvaluationCount} awaiting review`,
+      icon: CheckSquare,
+      iconClass: 'bg-blue-50 text-blue-600',
+    },
+    {
+      id: 'students',
+      title: 'Assigned Students',
+      detail: `${totalStudents} enrolled interns`,
       icon: Users,
-      cardStyle:
-        'bg-gradient-to-b from-slate-50/90 via-white to-white border-slate-200/90 border-t-2 border-t-slate-700',
-      iconWrap: 'bg-slate-800 text-white',
-      valueColor: 'text-slate-900',
+      iconClass: 'bg-emerald-50 text-emerald-600',
     },
     {
-      label: 'Active Interns',
-      value: activeInterns,
-      sub: 'Currently in track',
-      icon: GraduationCap,
-      cardStyle:
-        'bg-gradient-to-b from-sky-50/80 via-white to-white border-slate-200/90 border-t-2 border-t-sky-500',
-      iconWrap: 'bg-sky-600 text-white',
-      valueColor: 'text-sky-700',
+      id: 'syllabus',
+      title: 'Curriculum Modules',
+      detail: `${modules.length} active modules`,
+      icon: Layers,
+      iconClass: 'bg-indigo-50 text-indigo-600',
     },
     {
-      label: 'Completed',
-      value: completedInternships,
-      sub: 'Graduated interns',
-      icon: CheckCircle2,
-      cardStyle:
-        'bg-gradient-to-b from-emerald-50/80 via-white to-white border-slate-200/90 border-t-2 border-t-emerald-500',
-      iconWrap: 'bg-emerald-600 text-white',
-      valueColor: 'text-emerald-700',
+      id: 'lessons',
+      title: 'Study Materials',
+      detail: `${lessons.length} published lessons`,
+      icon: BookOpen,
+      iconClass: 'bg-sky-50 text-sky-600',
     },
     {
-      label: 'Pending Tasks',
-      value: pendingAssignmentsCount,
-      sub: 'Unsent across cohort',
-      icon: ClipboardList,
-      cardStyle:
-        'bg-gradient-to-b from-violet-50/80 via-white to-white border-slate-200/90 border-t-2 border-t-violet-500',
-      iconWrap: 'bg-violet-600 text-white',
-      valueColor: 'text-violet-700',
+      id: 'reports',
+      title: 'Cohort Reports',
+      detail: 'Export CSV & PDF analytics',
+      icon: BarChart3,
+      iconClass: 'bg-violet-50 text-violet-600',
     },
     {
-      label: 'Awaiting Review',
-      value: awaitingEvaluationCount,
-      sub: 'Needs mentor grading',
-      icon: Clock,
-      cardStyle:
-        'bg-gradient-to-b from-amber-50/80 via-white to-white border-slate-200/90 border-t-2 border-t-amber-500',
-      iconWrap: 'bg-amber-500 text-white',
-      valueColor: awaitingEvaluationCount > 0 ? 'text-amber-700' : 'text-slate-900',
-    },
-    {
-      label: 'Avg Performance',
-      value: allScores.length > 0 ? `${avgPerformance}%` : '—',
-      sub: `${completedProgressLessonIdsByStudent.size} lessons logged`,
-      icon: TrendingUp,
-      cardStyle:
-        'bg-gradient-to-b from-indigo-50/80 via-white to-white border-slate-200/90 border-t-2 border-t-indigo-500',
-      iconWrap: 'bg-indigo-600 text-white',
-      valueColor: 'text-indigo-700',
+      id: 'certificates',
+      title: 'Certificates',
+      detail: 'Issue & verify credentials',
+      icon: Award,
+      iconClass: 'bg-amber-50 text-amber-600',
     },
   ];
 
   return (
     <div className="space-y-6">
-      {/* Oceanic Indigo & Emerald Executive Hero */}
-      <section className="rounded-2xl bg-gradient-to-br from-[#0f172a] via-[#1e1b4b] to-[#0d3b4c] text-white border border-indigo-900/60 p-6 sm:p-7 flex flex-col md:flex-row md:items-center md:justify-between gap-5">
-        <div>
-          <div className="text-xs font-medium text-cyan-200/90">
-            Cohort Operations · {modules.length} Curriculum Modules · {lessons.length} Lessons
-          </div>
-          <h2 className="font-display text-2xl font-bold text-white tracking-tight mt-1.5">
-            Administrator Overview
-          </h2>
-          <p className="text-sm text-indigo-100/85 mt-1.5 max-w-2xl">
-            Monitor cohort progression across all specialized tracks, review submitted deliverables,
-            and verify certificate readiness.
-          </p>
-        </div>
+      {/* Royal-Blue Hero Banner matching Reference Dashboard */}
+      <section
+        className="rounded-2xl p-6 sm:p-8 text-white relative overflow-hidden shadow-[0_14px_36px_rgba(22,73,200,0.22)]"
+        style={{
+          background:
+            'linear-gradient(135deg, #1649c8 0%, #1d5de6 55%, #2563eb 100%)',
+        }}
+      >
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0"
+          style={{
+            backgroundImage:
+              'linear-gradient(to right, rgba(255,255,255,0.06) 1px, transparent 1px), linear-gradient(to bottom, rgba(255,255,255,0.06) 1px, transparent 1px)',
+            backgroundSize: '42px 42px',
+          }}
+        />
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -right-16 -top-16 w-72 h-72 rounded-full bg-sky-300/20 blur-3xl"
+        />
 
-        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-          <button
-            type="button"
-            onClick={() => onNavigate('submissions')}
-            className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold text-slate-950 bg-gradient-to-r from-emerald-400 to-teal-300 hover:from-emerald-300 hover:to-teal-200 rounded-xl transition-all whitespace-nowrap shrink-0"
+        <div className="relative z-10 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-8">
+          <div className="flex-1 max-w-2xl">
+            <h2 className="font-display text-2xl sm:text-[32px] font-extrabold tracking-tight text-white leading-tight">
+              Welcome back, {firstName}!
+            </h2>
+            <p className="text-sm text-blue-100/90 mt-2 leading-relaxed max-w-xl">
+              Manage your enrolled interns, review their daily progress, evaluate submissions,
+              and guide them throughout their Data Analyst journey.
+            </p>
+
+            <div className="mt-5 flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                onClick={() => onNavigate('submissions')}
+                className="cursor-pointer inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-blue-700 bg-white hover:bg-blue-50 rounded-xl shadow-md transition-colors whitespace-nowrap"
+              >
+                <span>Review Grading Queue</span>
+                <ArrowRight className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate('students')}
+                className="cursor-pointer inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-white/15 hover:bg-white/25 border border-white/25 rounded-xl transition-colors whitespace-nowrap"
+              >
+                View Students
+              </button>
+            </div>
+
+            {/* 3 Translucent Glass Stat Tiles */}
+            <div className="mt-6 grid grid-cols-1 sm:grid-cols-3 gap-3 max-w-xl">
+              <div className="rounded-xl bg-white/12 border border-white/20 backdrop-blur-sm px-4 py-3">
+                <div className="text-[11px] font-medium text-blue-100/85">Account Status</div>
+                <div className="text-base font-bold text-white mt-0.5 tabular-nums">
+                  {profile?.internshipStatus || 'Active'}
+                </div>
+              </div>
+              <div className="rounded-xl bg-white/12 border border-white/20 backdrop-blur-sm px-4 py-3">
+                <div className="text-[11px] font-medium text-blue-100/85">Portal Access</div>
+                <div className="text-base font-bold text-white mt-0.5">Administrator</div>
+              </div>
+              <div className="rounded-xl bg-white/12 border border-white/20 backdrop-blur-sm px-4 py-3">
+                <div className="text-[11px] font-medium text-blue-100/85">Review Queue</div>
+                <div className="text-base font-bold text-white mt-0.5 tabular-nums">
+                  {awaitingEvaluationCount > 0 ? `${awaitingEvaluationCount} Pending` : 'Available'}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Right Stacked Frosted Glass Cards Graphic */}
+          <div
+            aria-hidden="true"
+            className="hidden lg:flex items-center justify-center relative w-64 h-44 shrink-0 mr-2"
           >
-            <CheckSquare className="w-4 h-4" />
-            Review Queue ({awaitingEvaluationCount})
-          </button>
-          <button
-            type="button"
-            onClick={() => onNavigate('reports')}
-            className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-medium text-white bg-white/10 hover:bg-white/15 border border-white/20 rounded-xl transition-colors whitespace-nowrap shrink-0"
-          >
-            <BarChart3 className="w-4 h-4" />
-            Full Analytics
-          </button>
-          <button
-            type="button"
-            onClick={() => onNavigate('certificates')}
-            className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-medium text-amber-200 bg-amber-400/15 hover:bg-amber-400/25 border border-amber-300/35 rounded-xl transition-colors whitespace-nowrap shrink-0"
-          >
-            <Award className="w-4 h-4" />
-            Certificates
-          </button>
+            <div className="absolute w-44 h-28 rounded-2xl bg-white/10 border border-white/15 translate-x-7 -translate-y-5 rotate-6" />
+            <div className="absolute w-44 h-28 rounded-2xl bg-white/15 border border-white/20 translate-x-3 -translate-y-2 rotate-3" />
+            <div className="relative w-44 h-28 rounded-2xl bg-white/20 border border-white/30 backdrop-blur-md shadow-xl flex items-center justify-center">
+              <LayoutGrid className="w-10 h-10 text-white stroke-[1.75]" />
+            </div>
+          </div>
         </div>
       </section>
 
-      {/* 6 Color-Coded Executive KPI Cards */}
-      <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">
-        {kpiCards.map((card) => {
-          const Icon = card.icon;
-          return (
-            <div
-              key={card.label}
-              className={`border rounded-xl p-5 flex flex-col justify-between ${card.cardStyle}`}
-            >
-              <div className="flex items-center justify-between gap-2 mb-3">
-                <span className="text-xs font-medium text-slate-600">{card.label}</span>
-                <span
-                  className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${card.iconWrap}`}
+      {/* 3 Signature Top-Accent White Metric Cards */}
+      <section className="grid grid-cols-1 md:grid-cols-3 gap-5">
+        <div className="bg-white border border-slate-200/80 rounded-2xl p-6 relative overflow-hidden shadow-[0_2px_12px_rgba(15,23,42,0.04)]">
+          <div className="h-[3px] bg-emerald-500 absolute top-0 inset-x-0" />
+          <CheckCircle2
+            aria-hidden="true"
+            className="w-24 h-24 text-slate-100 absolute -right-3 -bottom-3 pointer-events-none"
+          />
+          <div className="relative z-10 flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-slate-500">Cohort Status</span>
+            <span className="w-9 h-9 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
+              <CheckCircle2 className="w-4 h-4" />
+            </span>
+          </div>
+          <div className="relative z-10 font-display text-2xl sm:text-3xl font-bold text-slate-900 mt-3 tabular-nums">
+            {activeInterns} Active
+          </div>
+          <div className="relative z-10 text-xs text-slate-500 mt-1 tabular-nums">
+            {totalStudents} registered · {completedInternships} completed
+          </div>
+        </div>
+
+        <div className="bg-white border border-slate-200/80 rounded-2xl p-6 relative overflow-hidden shadow-[0_2px_12px_rgba(15,23,42,0.04)]">
+          <div className="h-[3px] bg-blue-600 absolute top-0 inset-x-0" />
+          <ShieldCheck
+            aria-hidden="true"
+            className="w-24 h-24 text-slate-100 absolute -right-3 -bottom-3 pointer-events-none"
+          />
+          <div className="relative z-10 flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-slate-500">Awaiting Evaluation</span>
+            <span className="w-9 h-9 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center shrink-0">
+              <ShieldCheck className="w-4 h-4" />
+            </span>
+          </div>
+          <div className="relative z-10 font-display text-2xl sm:text-3xl font-bold text-slate-900 mt-3 tabular-nums">
+            {awaitingEvaluationCount} Pending
+          </div>
+          <div className="relative z-10 text-xs text-slate-500 mt-1 tabular-nums">
+            {awaitingEvalAssignments.length} assignments · {awaitingEvalProjects.length} projects
+          </div>
+        </div>
+
+        <div className="bg-white border border-slate-200/80 rounded-2xl p-6 relative overflow-hidden shadow-[0_2px_12px_rgba(15,23,42,0.04)]">
+          <div className="h-[3px] bg-violet-600 absolute top-0 inset-x-0" />
+          <LayoutGrid
+            aria-hidden="true"
+            className="w-24 h-24 text-slate-100 absolute -right-3 -bottom-3 pointer-events-none"
+          />
+          <div className="relative z-10 flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-slate-500">Cohort Performance</span>
+            <span className="w-9 h-9 rounded-xl bg-violet-50 text-violet-600 flex items-center justify-center shrink-0">
+              <LayoutGrid className="w-4 h-4" />
+            </span>
+          </div>
+          <div className="relative z-10 font-display text-2xl sm:text-3xl font-bold text-slate-900 mt-3 tabular-nums">
+            {allScores.length > 0 ? `${avgPerformance}%` : 'Ready'}
+          </div>
+          <div className="relative z-10 text-xs text-slate-500 mt-1 tabular-nums">
+            {completedProgressLessonIdsByStudent.size} total lesson completions logged
+          </div>
+        </div>
+      </section>
+
+      {/* Management Modules + My Account Information Row */}
+      <section className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
+        <div className="lg:col-span-8 bg-white border border-slate-200/80 rounded-2xl p-6 shadow-[0_2px_12px_rgba(15,23,42,0.04)] flex flex-col justify-between">
+          <div className="flex flex-wrap items-start justify-between gap-3 mb-5">
+            <div>
+              <h3 className="font-display text-base font-bold text-slate-900">
+                Admin Management Modules
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Your cohort governance and evaluation workspace
+              </p>
+            </div>
+            <span className="px-3 py-1 rounded-full bg-blue-50 border border-blue-100 text-[10px] font-bold tracking-wider uppercase text-blue-600">
+              Admin Portal
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3.5">
+            {managementModules.map((mod) => {
+              const Icon = mod.icon;
+              return (
+                <button
+                  key={mod.id}
+                  type="button"
+                  onClick={() => onNavigate(mod.id)}
+                  className="cursor-pointer text-left p-4 rounded-xl border border-slate-200/80 bg-slate-50/60 hover:bg-blue-50/50 hover:border-blue-300 transition-all group"
                 >
-                  <Icon className="w-4 h-4" />
+                  <div className="flex items-center justify-between gap-2 mb-3">
+                    <span
+                      className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${mod.iconClass}`}
+                    >
+                      <Icon className="w-4 h-4" />
+                    </span>
+                    <ArrowRight className="w-3.5 h-3.5 text-slate-400 group-hover:text-blue-600 transition-colors" />
+                  </div>
+                  <div className="text-sm font-semibold text-slate-900 group-hover:text-blue-700">
+                    {mod.title}
+                  </div>
+                  <div className="text-xs text-slate-500 mt-0.5 tabular-nums">{mod.detail}</div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Dark Royal-Blue Account Information Card */}
+        <div
+          className="lg:col-span-4 rounded-2xl p-6 text-white relative overflow-hidden shadow-[0_12px_30px_rgba(14,45,125,0.22)] flex flex-col justify-between"
+          style={{
+            background:
+              'linear-gradient(145deg, #0d2b7a 0%, #1542b3 55%, #1d57db 100%)',
+          }}
+        >
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute -right-10 -bottom-10 w-44 h-44 rounded-full bg-sky-400/15 blur-2xl"
+          />
+
+          <div className="relative z-10">
+            <h3 className="font-display text-base font-bold text-white">
+              My Account Information
+            </h3>
+            <p className="text-xs text-blue-100/80 mt-0.5">
+              Your registered administrator account details
+            </p>
+
+            <div className="mt-5 space-y-3 text-xs">
+              <div className="flex items-center justify-between gap-3 py-2 border-b border-white/15">
+                <span className="text-blue-200/80">Full Name</span>
+                <span className="font-semibold text-white truncate">
+                  {profile?.fullName || 'Administrator'}
                 </span>
               </div>
-              <div className={`text-2xl font-bold font-mono tabular-nums ${card.valueColor}`}>
-                {card.value}
+              <div className="flex items-center justify-between gap-3 py-2 border-b border-white/15">
+                <span className="text-blue-200/80">Email</span>
+                <span className="font-semibold text-white truncate">
+                  {profile?.email || '—'}
+                </span>
               </div>
-              <span className="text-xs text-slate-600 mt-1.5 block truncate">{card.sub}</span>
+              <div className="flex items-center justify-between gap-3 py-2 border-b border-white/15">
+                <span className="text-blue-200/80">Access Role</span>
+                <span className="font-semibold text-sky-200">Administrator</span>
+              </div>
+              <div className="flex items-center justify-between gap-3 py-2">
+                <span className="text-blue-200/80">Cohort Scope</span>
+                <span className="font-semibold text-white tabular-nums">
+                  {modules.length} Modules · {totalStudents} Interns
+                </span>
+              </div>
             </div>
-          );
-        })}
+          </div>
+
+          <div className="relative z-10 mt-6">
+            <button
+              type="button"
+              onClick={() => onNavigate('settings')}
+              className="cursor-pointer w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold text-blue-700 bg-white hover:bg-blue-50 rounded-xl shadow-sm transition-colors"
+            >
+              <Settings className="w-3.5 h-3.5" />
+              <span>Workspace Settings</span>
+            </button>
+          </div>
+        </div>
       </section>
 
       {/* Primary Analytics Row: Track/Week Bar Chart + Cohort/Grading Donut */}
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* Curriculum Completion Bar Chart */}
-        <div className="lg:col-span-7 bg-white border border-slate-200/90 rounded-xl overflow-hidden">
-          <div className="px-6 py-4 bg-gradient-to-r from-indigo-50/75 via-sky-50/45 to-white border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
+        <div className="lg:col-span-7 bg-white border border-slate-200/80 rounded-2xl overflow-hidden shadow-[0_2px_12px_rgba(15,23,42,0.04)]">
+          <div className="px-6 py-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
             <div>
               <h3 className="font-display text-base font-bold text-slate-900">
                 Cohort Curriculum Engagement
               </h3>
-              <p className="text-xs text-slate-600 mt-0.5">
+              <p className="text-xs text-slate-500 mt-0.5">
                 {chartView === 'track'
                   ? 'Average lesson completion across specialized analyst tracks'
                   : 'Average lesson completion across curriculum weeks'}
@@ -410,9 +580,9 @@ export function AdminDashboardHome({
               <button
                 type="button"
                 onClick={() => setChartView('track')}
-                className={`px-2.5 py-1 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
+                className={`cursor-pointer px-2.5 py-1 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
                   chartView === 'track'
-                    ? 'bg-indigo-600 text-white'
+                    ? 'bg-blue-600 text-white'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
@@ -421,9 +591,9 @@ export function AdminDashboardHome({
               <button
                 type="button"
                 onClick={() => setChartView('week')}
-                className={`px-2.5 py-1 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
+                className={`cursor-pointer px-2.5 py-1 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
                   chartView === 'week'
-                    ? 'bg-indigo-600 text-white'
+                    ? 'bg-blue-600 text-white'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
@@ -435,7 +605,7 @@ export function AdminDashboardHome({
           <div className="p-6">
             {activeBarData.length === 0 ? (
               <div className="h-64 flex flex-col items-center justify-center text-center">
-                <Layers className="w-8 h-8 text-indigo-300 mb-2" />
+                <Layers className="w-8 h-8 text-blue-300 mb-2" />
                 <p className="text-sm font-medium text-slate-700">No modules configured yet</p>
                 <p className="text-xs text-slate-500 mt-1">
                   Add syllabus modules to start tracking cohort lesson engagement.
@@ -447,7 +617,7 @@ export function AdminDashboardHome({
                   <BarChart data={activeBarData} barSize={30}>
                     <defs>
                       <linearGradient id="adminWeekGrad" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="0%" stopColor="#4f46e5" />
+                        <stop offset="0%" stopColor="#2563eb" />
                         <stop offset="100%" stopColor="#06b6d4" />
                       </linearGradient>
                     </defs>
@@ -498,13 +668,13 @@ export function AdminDashboardHome({
         </div>
 
         {/* Cohort & Submission Pipeline Donut */}
-        <div className="lg:col-span-5 bg-white border border-slate-200/90 rounded-xl overflow-hidden flex flex-col justify-between">
-          <div className="px-6 py-4 bg-gradient-to-r from-sky-50/75 via-emerald-50/40 to-white border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
+        <div className="lg:col-span-5 bg-white border border-slate-200/80 rounded-2xl overflow-hidden flex flex-col justify-between shadow-[0_2px_12px_rgba(15,23,42,0.04)]">
+          <div className="px-6 py-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
             <div>
               <h3 className="font-display text-base font-bold text-slate-900">
                 {pipelineView === 'cohort' ? 'Cohort Breakdown' : 'Grading Pipeline'}
               </h3>
-              <p className="text-xs text-slate-600 mt-0.5">
+              <p className="text-xs text-slate-500 mt-0.5">
                 {pipelineView === 'cohort'
                   ? 'Distribution of student enrollment statuses'
                   : 'Deliverable status across assignments & projects'}
@@ -515,9 +685,9 @@ export function AdminDashboardHome({
               <button
                 type="button"
                 onClick={() => setPipelineView('cohort')}
-                className={`px-2.5 py-1 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
+                className={`cursor-pointer px-2.5 py-1 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
                   pipelineView === 'cohort'
-                    ? 'bg-sky-600 text-white'
+                    ? 'bg-blue-600 text-white'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
@@ -526,9 +696,9 @@ export function AdminDashboardHome({
               <button
                 type="button"
                 onClick={() => setPipelineView('grading')}
-                className={`px-2.5 py-1 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
+                className={`cursor-pointer px-2.5 py-1 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
                   pipelineView === 'grading'
-                    ? 'bg-sky-600 text-white'
+                    ? 'bg-blue-600 text-white'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
@@ -540,7 +710,7 @@ export function AdminDashboardHome({
           <div className="p-6 flex-1 flex flex-col justify-center">
             {activePieData.length === 0 ? (
               <div className="py-10 text-center">
-                <Users className="w-8 h-8 text-sky-300 mx-auto mb-2" />
+                <Users className="w-8 h-8 text-blue-300 mx-auto mb-2" />
                 <p className="text-sm font-medium text-slate-700">
                   {pipelineView === 'cohort'
                     ? 'No students enrolled yet'
@@ -554,7 +724,7 @@ export function AdminDashboardHome({
                 <button
                   type="button"
                   onClick={() => onNavigate(pipelineView === 'cohort' ? 'students' : 'submissions')}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg transition-colors"
+                  className="cursor-pointer inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors"
                 >
                   {pipelineView === 'cohort' ? 'Manage Students' : 'Open Grading Queue'}
                 </button>
@@ -629,17 +799,15 @@ export function AdminDashboardHome({
       {/* Operational Action Row: Review Queue + Cohort Health Benchmarks */}
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Submissions Awaiting Review */}
-        <div className="lg:col-span-7 bg-white border border-slate-200/90 rounded-xl overflow-hidden">
-          <div className="px-6 py-4 bg-gradient-to-r from-amber-50/80 via-orange-50/40 to-white border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
+        <div className="lg:col-span-7 bg-white border border-slate-200/80 rounded-2xl overflow-hidden shadow-[0_2px_12px_rgba(15,23,42,0.04)]">
+          <div className="px-6 py-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2.5">
-              <span className="w-7 h-7 rounded-lg bg-amber-500 text-white flex items-center justify-center shrink-0">
-                <Clock className="w-3.5 h-3.5" />
+              <span className="w-8 h-8 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center shrink-0">
+                <Clock className="w-4 h-4" />
               </span>
-              <div>
-                <h3 className="text-base font-semibold text-slate-900">
-                  Submissions Awaiting Review
-                </h3>
-              </div>
+              <h3 className="font-display text-base font-bold text-slate-900">
+                Submissions Awaiting Review
+              </h3>
             </div>
 
             <div className="flex items-center gap-3">
@@ -649,9 +817,9 @@ export function AdminDashboardHome({
                     key={filterKey}
                     type="button"
                     onClick={() => setQueueFilter(filterKey)}
-                    className={`px-2.5 py-1 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
+                    className={`cursor-pointer px-2.5 py-1 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
                       queueFilter === filterKey
-                        ? 'bg-amber-500 text-white'
+                        ? 'bg-blue-600 text-white'
                         : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >
@@ -662,7 +830,7 @@ export function AdminDashboardHome({
               <button
                 type="button"
                 onClick={() => onNavigate('submissions')}
-                className="text-xs font-semibold text-amber-700 hover:text-amber-800 whitespace-nowrap"
+                className="cursor-pointer text-xs font-semibold text-blue-600 hover:text-blue-700 whitespace-nowrap"
               >
                 Open Queue
               </button>
@@ -689,7 +857,7 @@ export function AdminDashboardHome({
                     key={item.id}
                     type="button"
                     onClick={() => onNavigate('submissions')}
-                    className="w-full text-left py-3 first:pt-1 last:pb-1 flex items-center justify-between gap-3 hover:bg-amber-50/40 rounded-lg px-2 -mx-2 transition-colors"
+                    className="cursor-pointer w-full text-left py-3 first:pt-1 last:pb-1 flex items-center justify-between gap-3 hover:bg-blue-50/40 rounded-lg px-2 -mx-2 transition-colors"
                   >
                     <div className="min-w-0">
                       <div className="text-sm font-semibold text-slate-900 truncate">
@@ -701,7 +869,7 @@ export function AdminDashboardHome({
                     </div>
                     <div className="flex items-center gap-3 shrink-0">
                       <StatusTag status={item.status} />
-                      <ArrowRight className="w-3.5 h-3.5 text-amber-600" />
+                      <ArrowRight className="w-3.5 h-3.5 text-blue-600" />
                     </div>
                   </button>
                 ))}
@@ -711,19 +879,21 @@ export function AdminDashboardHome({
         </div>
 
         {/* Cohort Benchmarks & Quick Operations */}
-        <div className="lg:col-span-5 bg-white border border-slate-200/90 rounded-xl overflow-hidden flex flex-col justify-between">
+        <div className="lg:col-span-5 bg-white border border-slate-200/80 rounded-2xl overflow-hidden flex flex-col justify-between shadow-[0_2px_12px_rgba(15,23,42,0.04)]">
           <div>
-            <div className="px-6 py-4 bg-gradient-to-r from-emerald-50/75 via-teal-50/40 to-white border-b border-slate-100 flex items-center justify-between gap-3">
+            <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between gap-3">
               <div>
-                <h3 className="text-base font-semibold text-slate-900">Cohort Benchmarks</h3>
-                <p className="text-xs text-slate-600 mt-0.5">
+                <h3 className="font-display text-base font-bold text-slate-900">
+                  Cohort Benchmarks
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
                   Live completion and evaluation coverage metrics
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => onNavigate('reports')}
-                className="text-xs font-semibold text-emerald-700 hover:text-emerald-800 whitespace-nowrap"
+                className="cursor-pointer text-xs font-semibold text-blue-600 hover:text-blue-700 whitespace-nowrap"
               >
                 Reports
               </button>
@@ -733,13 +903,13 @@ export function AdminDashboardHome({
               <div>
                 <div className="flex items-center justify-between text-xs mb-1.5">
                   <span className="font-medium text-slate-700">Assignment Submission Rate</span>
-                  <span className="font-mono font-semibold text-indigo-700 tabular-nums">
+                  <span className="font-mono font-semibold text-blue-700 tabular-nums">
                     {submissionRatePct}% ({submittedOrEvalCount}/{expectedTotalSubmissions})
                   </span>
                 </div>
-                <div className="w-full h-2 bg-indigo-100 rounded-full overflow-hidden">
+                <div className="w-full h-2 bg-blue-100 rounded-full overflow-hidden">
                   <div
-                    className="h-full bg-gradient-to-r from-indigo-500 to-blue-500 rounded-full transition-all"
+                    className="h-full bg-gradient-to-r from-blue-600 to-sky-500 rounded-full transition-all"
                     style={{ width: `${submissionRatePct}%` }}
                   />
                 </div>
@@ -798,15 +968,15 @@ export function AdminDashboardHome({
             <button
               type="button"
               onClick={() => onNavigate('students')}
-              className="flex items-center justify-center gap-1.5 py-2 px-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-sky-50 hover:border-sky-300 rounded-lg transition-colors whitespace-nowrap"
+              className="cursor-pointer flex items-center justify-center gap-1.5 py-2 px-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-blue-50 hover:border-blue-300 rounded-xl transition-colors whitespace-nowrap"
             >
-              <Users className="w-3.5 h-3.5 text-sky-600" />
+              <Users className="w-3.5 h-3.5 text-blue-600" />
               Students
             </button>
             <button
               type="button"
               onClick={() => onNavigate('syllabus')}
-              className="flex items-center justify-center gap-1.5 py-2 px-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-indigo-50 hover:border-indigo-300 rounded-lg transition-colors whitespace-nowrap"
+              className="cursor-pointer flex items-center justify-center gap-1.5 py-2 px-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-blue-50 hover:border-blue-300 rounded-xl transition-colors whitespace-nowrap"
             >
               <Layers className="w-3.5 h-3.5 text-indigo-600" />
               Modules
@@ -814,7 +984,7 @@ export function AdminDashboardHome({
             <button
               type="button"
               onClick={() => onNavigate('certificates')}
-              className="flex items-center justify-center gap-1.5 py-2 px-2 text-xs font-semibold text-white bg-gradient-to-r from-indigo-600 to-teal-600 hover:from-indigo-700 hover:to-teal-700 rounded-lg transition-all whitespace-nowrap"
+              className="cursor-pointer flex items-center justify-center gap-1.5 py-2 px-2 text-xs font-semibold text-white bg-gradient-to-r from-blue-600 to-blue-500 hover:from-blue-700 hover:to-blue-600 rounded-xl transition-all whitespace-nowrap"
             >
               <Award className="w-3.5 h-3.5" />
               Certify

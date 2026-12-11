@@ -91,3 +91,18 @@ pm2 save
    - **Entry file / Start command**: `dist-server/server.mjs` (or `npm run start:prod`)
 4. Add environment variables (`NODE_ENV=production`, `DATABASE_URL` or `PG*` credentials, `PGSSL=true` if required by your DB host, `SESSION_SECRET`, `ADMIN_EMAIL`, `ADMIN_PASSCODE`, `DISABLE_DEMO_LOGIN=true`).
 5. Click **Deploy** / **Build and Start**.
+
+### Option D: Hostinger PHP/HTML Hosting (e.g. `portal.knowletive.in` on Premium Plan)
+If your Hostinger site is set up as **PHP/HTML** (Apache/LiteSpeed + PHP 8):
+
+1. Build the self-contained PHP + static SPA bundle:
+   ```bash
+   npm run build:hostinger
+   ```
+   This generates `dist-hostinger/` and `dist-hostinger.zip` containing the Vite frontend, `.htaccess` routing, `api/index.php` (PHP 8 backend), `api/config.php`, pre-seeded curriculum (`api/seed-curriculum.json`), sample datasets (`api/sample-datasets.json`), and protected `data/` + `uploads/` folders.
+2. In Hostinger **hPanel → Websites → portal.knowletive.in → File Manager**:
+   - Open `public_html` (delete any placeholder `default.php` or `index.html`).
+   - Upload `dist-hostinger.zip` into `public_html` and click **Extract** (make sure `.htaccess`, `index.html`, `assets/`, `api/`, `data/`, and `uploads/` sit directly inside `public_html/`).
+3. Edit `public_html/api/config.php` to set `ADMIN_EMAIL`, `ADMIN_PASSCODE`, `SESSION_SECRET`, and `DISABLE_DEMO_LOGIN => true` (or leave `ADMIN_PASSCODE` empty to claim the first admin account directly in the UI).
+4. Visit `https://portal.knowletive.in/api/health` to verify `{"status":"ok","storage":"php-file",...}`.
+

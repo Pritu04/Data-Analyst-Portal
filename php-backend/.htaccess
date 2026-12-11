@@ -1,0 +1,29 @@
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+
+  # Preserve Authorization header on Hostinger Apache / LiteSpeed
+  RewriteCond %{HTTP:Authorization} ^(.*)
+  RewriteRule .* - [E=HTTP_AUTHORIZATION:%1]
+
+  # Block direct web access to private storage and backend config/seed files
+  RewriteRule ^(data|uploads)(/|$) - [F,L]
+  RewriteRule ^api/(config\.php|seed-curriculum\.json|sample-datasets\.json)$ - [F,L]
+
+  # Route API and health endpoints to PHP router
+  RewriteRule ^api(/.*)?$ api/index.php [QSA,L]
+  RewriteRule ^healthz$ api/index.php [QSA,L]
+
+  # Serve existing static frontend files directly
+  RewriteCond %{REQUEST_FILENAME} -f [OR]
+  RewriteCond %{REQUEST_FILENAME} -d
+  RewriteRule ^ - [L]
+
+  # Fallback all other routes to the React SPA
+  RewriteRule ^ index.html [L]
+</IfModule>
+
+<IfModule mod_headers.c>
+  <FilesMatch "\.(html)$">
+    Header set Cache-Control "no-cache, no-store, must-revalidate"
+  </FilesMatch>
+</IfModule>

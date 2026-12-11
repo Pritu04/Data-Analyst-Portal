@@ -9,3 +9,4 @@ coverage/
 !.env.example
 uploads/
 data/
+dist-hostinger/

@@ -20,6 +20,7 @@ import type {
   Quiz,
   QuizAttempt,
   QuizQuestion,
+  StaffProfileSummary,
   SyllabusModule,
   UserProfile,
   UserRole,
@@ -1203,6 +1204,19 @@ export function getBootstrapData(uid: string, isAdmin: boolean) {
     : db.certificates.filter((c) => c.studentUid === uid);
 
   const students = isAdmin ? db.profiles.filter((p) => p.role === 'student') : [];
+  const staffProfiles: StaffProfileSummary[] = isAdmin
+    ? db.profiles
+        .filter((p) => isStaffRole(p.role))
+        .map((p) => ({
+          uid: p.uid,
+          fullName: p.fullName,
+          email: p.email,
+          role: (p.role === 'super_admin' ? 'super_admin' : 'admin') as 'admin' | 'super_admin',
+          degree: p.degree || (p.role === 'super_admin' ? 'Super Administrator' : 'Analytics Faculty'),
+          internshipStatus: p.internshipStatus || 'Active',
+        }))
+        .sort((a, b) => a.fullName.localeCompare(b.fullName))
+    : [];
 
   const leaderboard = (isAdmin
     ? [...db.leaderboard]
@@ -1238,6 +1252,7 @@ export function getBootstrapData(uid: string, isAdmin: boolean) {
     announcements,
     certificates,
     students,
+    staffProfiles,
     leaderboard,
   };
 }
@@ -1621,9 +1636,24 @@ export async function saveProgram(
   return record;
 }
 
+function resolveStaffMember(
+  db: PortalDbState,
+  facultyUid: unknown
+): { uid: string; fullName: string } | null {
+  if (typeof facultyUid !== 'string') return null;
+  const clean = facultyUid.trim();
+  if (!clean) return null;
+  const staffProfile = db.profiles.find((p) => p.uid === clean && isStaffRole(p.role));
+  if (!staffProfile) {
+    throw Object.assign(new Error('Selected faculty member was not found.'), { statusCode: 400 });
+  }
+  return { uid: staffProfile.uid, fullName: staffProfile.fullName };
+}
+
 export async function saveModule(
   mod: Omit<SyllabusModule, 'id' | 'createdAt' | 'updatedAt'>,
-  existingId?: string
+  existingId?: string,
+  actor?: { uid: string; role: UserRole }
 ): Promise<string> {
   const db = getDb();
   const id = existingId || makeSafeId('mod');
@@ -1637,6 +1667,22 @@ export async function saveModule(
   const facultyCompletedAt = facultyCompleted
     ? mod.facultyCompletedAt || existingMod?.facultyCompletedAt || now
     : undefined;
+
+  let assignedFacultyUid = existingMod?.assignedFacultyUid;
+  let assignedFacultyName = existingMod?.assignedFacultyName;
+
+  if (mod.assignedFacultyUid !== undefined && (actor?.role === 'super_admin' || !existingMod)) {
+    const resolved = resolveStaffMember(db, mod.assignedFacultyUid);
+    assignedFacultyUid = resolved?.uid;
+    assignedFacultyName = resolved?.fullName;
+  } else if (!existingMod && actor?.uid && actor.role === 'admin') {
+    const actorProf = db.profiles.find((p) => p.uid === actor.uid);
+    if (actorProf) {
+      assignedFacultyUid = actorProf.uid;
+      assignedFacultyName = actorProf.fullName;
+    }
+  }
+
   const record: SyllabusModule = {
     id,
     programId: mod.programId || DEFAULT_PROGRAM_ID,
@@ -1651,6 +1697,13 @@ export async function saveModule(
     isPublished: Boolean(mod.isPublished),
     facultyCompleted,
     ...(facultyCompletedAt ? { facultyCompletedAt } : {}),
+    ...(assignedFacultyUid ? { assignedFacultyUid, assignedFacultyName } : {}),
+    ...(existingMod?.createdByUid || actor?.uid
+      ? { createdByUid: existingMod?.createdByUid || actor?.uid }
+      : {}),
+    ...(actor?.uid || existingMod?.updatedByUid
+      ? { updatedByUid: actor?.uid || existingMod?.updatedByUid }
+      : {}),
     createdAt: idx >= 0 ? db.modules[idx].createdAt : now,
     updatedAt: now,
   };
@@ -1658,6 +1711,32 @@ export async function saveModule(
   else db.modules.push(record);
   await persistDb(db);
   return id;
+}
+
+export async function assignModuleFaculty(
+  moduleId: string,
+  facultyUid: string
+): Promise<SyllabusModule> {
+  const db = getDb();
+  const idx = db.modules.findIndex((m) => m.id === moduleId);
+  if (idx < 0) {
+    throw Object.assign(new Error('Module not found.'), { statusCode: 404 });
+  }
+  const resolved = resolveStaffMember(db, facultyUid);
+  const next: SyllabusModule = {
+    ...db.modules[idx],
+    updatedAt: nowIso(),
+  };
+  if (resolved) {
+    next.assignedFacultyUid = resolved.uid;
+    next.assignedFacultyName = resolved.fullName;
+  } else {
+    delete next.assignedFacultyUid;
+    delete next.assignedFacultyName;
+  }
+  db.modules[idx] = next;
+  await persistDb(db);
+  return next;
 }
 
 export async function deleteModule(moduleId: string): Promise<void> {
@@ -1730,18 +1809,37 @@ export async function deleteLessonResource(resourceId: string): Promise<void> {
 
 export async function saveAssignment(
   asgn: Omit<Assignment, 'id' | 'createdAt' | 'updatedAt'>,
-  existingId?: string
+  existingId?: string,
+  actor?: { uid: string; role: UserRole }
 ): Promise<string> {
   const db = getDb();
   const id = existingId || makeSafeId('asgn');
   const now = nowIso();
   const idx = db.assignments.findIndex((a) => a.id === id);
+  const existingAsgn = idx >= 0 ? db.assignments[idx] : undefined;
   const cleanLessonId = normalizeBoundedString(asgn.lessonId, 0, 120, '');
   const matchedLesson = cleanLessonId
     ? db.lessons.find((l) => l.id === cleanLessonId)
     : undefined;
   const assignmentScope: 'module' | 'chapter' =
     cleanLessonId || asgn.assignmentScope === 'chapter' ? 'chapter' : 'module';
+
+  const actorProfile = actor?.uid ? db.profiles.find((p) => p.uid === actor.uid) : undefined;
+  const createdByUid = existingAsgn?.createdByUid || actor?.uid;
+  const createdByName = existingAsgn?.createdByName || actorProfile?.fullName;
+
+  let assignedFacultyUid = existingAsgn?.assignedFacultyUid;
+  let assignedFacultyName = existingAsgn?.assignedFacultyName;
+
+  if (asgn.assignedFacultyUid !== undefined && (actor?.role === 'super_admin' || !existingAsgn)) {
+    const resolved = resolveStaffMember(db, asgn.assignedFacultyUid);
+    assignedFacultyUid = resolved?.uid;
+    assignedFacultyName = resolved?.fullName;
+  } else if (!existingAsgn && actorProfile) {
+    assignedFacultyUid = actorProfile.uid;
+    assignedFacultyName = actorProfile.fullName;
+  }
+
   const record: Assignment = {
     id,
     title: normalizeBoundedString(asgn.title, 1, 180, 'Assignment'),
@@ -1762,6 +1860,11 @@ export async function saveAssignment(
       ? asgn.assignedStudentUids.slice(0, 200)
       : [],
     isPublished: Boolean(asgn.isPublished),
+    ...(createdByUid ? { createdByUid, createdByName } : {}),
+    ...(assignedFacultyUid ? { assignedFacultyUid, assignedFacultyName } : {}),
+    ...(actor?.uid || existingAsgn?.updatedByUid
+      ? { updatedByUid: actor?.uid || existingAsgn?.updatedByUid }
+      : {}),
     createdAt: idx >= 0 ? db.assignments[idx].createdAt : now,
     updatedAt: now,
   };
@@ -1769,6 +1872,32 @@ export async function saveAssignment(
   else db.assignments.push(record);
   await persistDb(db);
   return id;
+}
+
+export async function assignAssignmentFaculty(
+  assignmentId: string,
+  facultyUid: string
+): Promise<Assignment> {
+  const db = getDb();
+  const idx = db.assignments.findIndex((a) => a.id === assignmentId);
+  if (idx < 0) {
+    throw Object.assign(new Error('Assignment not found.'), { statusCode: 404 });
+  }
+  const resolved = resolveStaffMember(db, facultyUid);
+  const next: Assignment = {
+    ...db.assignments[idx],
+    updatedAt: nowIso(),
+  };
+  if (resolved) {
+    next.assignedFacultyUid = resolved.uid;
+    next.assignedFacultyName = resolved.fullName;
+  } else {
+    delete next.assignedFacultyUid;
+    delete next.assignedFacultyName;
+  }
+  db.assignments[idx] = next;
+  await persistDb(db);
+  return next;
 }
 
 export async function deleteAssignment(assignmentId: string): Promise<void> {
@@ -2404,12 +2533,14 @@ export async function updateStaffAccount(
   user.role = nextRole;
   db.users[uIdx] = user;
 
+  const nextFullName =
+    updates.fullName !== undefined
+      ? normalizeBoundedString(updates.fullName, 2, 120, profile.fullName)
+      : profile.fullName;
+
   db.profiles[pIdx] = {
     ...profile,
-    fullName:
-      updates.fullName !== undefined
-        ? normalizeBoundedString(updates.fullName, 2, 120, profile.fullName)
-        : profile.fullName,
+    fullName: nextFullName,
     degree:
       updates.title !== undefined
         ? normalizeBoundedString(
@@ -2427,6 +2558,27 @@ export async function updateStaffAccount(
     internshipStatus: nextStatus,
     updatedAt: now,
   };
+
+  if (nextFullName !== profile.fullName) {
+    db.profiles.forEach((p) => {
+      if (p.assignedFacultyUid === targetUid) {
+        p.assignedFacultyName = nextFullName;
+      }
+    });
+    db.modules.forEach((m) => {
+      if (m.assignedFacultyUid === targetUid) {
+        m.assignedFacultyName = nextFullName;
+      }
+    });
+    db.assignments.forEach((a) => {
+      if (a.assignedFacultyUid === targetUid) {
+        a.assignedFacultyName = nextFullName;
+      }
+      if (a.createdByUid === targetUid) {
+        a.createdByName = nextFullName;
+      }
+    });
+  }
 
   await persistDb(db);
   const updatedProfile = db.profiles[pIdx];
@@ -2476,5 +2628,263 @@ export async function deleteStaffAccount(
   }
   db.users = db.users.filter((u) => u.uid !== targetUid);
   db.profiles = db.profiles.filter((p) => p.uid !== targetUid);
+  db.profiles.forEach((p) => {
+    if (p.assignedFacultyUid === targetUid) {
+      delete p.assignedFacultyUid;
+      delete p.assignedFacultyName;
+    }
+  });
+  db.modules.forEach((m) => {
+    if (m.assignedFacultyUid === targetUid) {
+      delete m.assignedFacultyUid;
+      delete m.assignedFacultyName;
+    }
+  });
+  db.assignments.forEach((a) => {
+    if (a.assignedFacultyUid === targetUid) {
+      delete a.assignedFacultyUid;
+      delete a.assignedFacultyName;
+    }
+  });
+  await persistDb(db);
+}
+
+// --- Super Admin Student Governance ---
+
+export async function createStudentBySuperAdmin(params: {
+  fullName: string;
+  email: string;
+  password: string;
+  phoneNumber?: string;
+  collegeName?: string;
+  degree?: string;
+  graduationYear?: number;
+  internshipStatus?: UserProfile['internshipStatus'];
+  programId?: string;
+  assignedFacultyUid?: string;
+}): Promise<UserProfile> {
+  const db = getDb();
+  const email = normalizeEmail(params.email || '');
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    throw Object.assign(new Error('Please enter a valid student email address.'), {
+      statusCode: 400,
+    });
+  }
+  if (typeof params.password !== 'string' || params.password.length < 6) {
+    throw Object.assign(new Error('Password must be at least 6 characters long.'), {
+      statusCode: 400,
+    });
+  }
+  if (db.users.some((u) => u.email === email)) {
+    throw Object.assign(new Error('An account with this email already exists.'), {
+      statusCode: 409,
+    });
+  }
+
+  const allowedStatuses: UserProfile['internshipStatus'][] = [
+    'Active',
+    'Completed',
+    'Suspended',
+    'Pending',
+  ];
+  const internshipStatus: UserProfile['internshipStatus'] =
+    params.internshipStatus && allowedStatuses.includes(params.internshipStatus)
+      ? params.internshipStatus
+      : 'Active';
+
+  const resolvedFaculty = resolveStaffMember(db, params.assignedFacultyUid);
+  const rawYear = Number(params.graduationYear);
+  const graduationYear =
+    Number.isFinite(rawYear) && rawYear >= 2000 && rawYear <= 2040 ? Math.round(rawYear) : 2026;
+
+  const uid = makeSafeId('stu');
+  const now = nowIso();
+  const user: StoredUser = {
+    uid,
+    email,
+    role: 'student',
+    passwordHash: hashPassword(params.password),
+    createdAt: now,
+  };
+  const profile: UserProfile = {
+    id: uid,
+    uid,
+    fullName: normalizeBoundedString(params.fullName, 2, 120, 'Intern Candidate'),
+    email,
+    phoneNumber: normalizeBoundedString(params.phoneNumber, 5, 30, 'Not provided'),
+    collegeName: normalizeBoundedString(params.collegeName, 2, 160, 'Partner University'),
+    degree: normalizeBoundedString(params.degree, 2, 120, 'B.Tech / B.Sc'),
+    graduationYear,
+    role: 'student',
+    internshipStatus,
+    programId:
+      typeof params.programId === 'string' && params.programId.trim()
+        ? params.programId.trim().slice(0, 120)
+        : DEFAULT_PROGRAM_ID,
+    ...(resolvedFaculty
+      ? {
+          assignedFacultyUid: resolvedFaculty.uid,
+          assignedFacultyName: resolvedFaculty.fullName,
+        }
+      : {}),
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  db.users.push(user);
+  db.profiles.push(profile);
+  recalculateLeaderboardEntry(db, uid);
+  await persistDb(db);
+  return profile;
+}
+
+export async function updateStudentBySuperAdmin(
+  targetUid: string,
+  updates: {
+    fullName?: string;
+    email?: string;
+    phoneNumber?: string;
+    collegeName?: string;
+    degree?: string;
+    graduationYear?: number;
+    internshipStatus?: UserProfile['internshipStatus'];
+    programId?: string;
+    assignedFacultyUid?: string;
+    newPassword?: string;
+  }
+): Promise<UserProfile> {
+  const db = getDb();
+  const uIdx = db.users.findIndex((u) => u.uid === targetUid);
+  const pIdx = db.profiles.findIndex((p) => p.uid === targetUid);
+  if (uIdx < 0 || pIdx < 0) {
+    throw Object.assign(new Error('Student account not found.'), { statusCode: 404 });
+  }
+  const user = db.users[uIdx];
+  const profile = db.profiles[pIdx];
+  if (user.role !== 'student') {
+    throw Object.assign(new Error('Target account is not a student.'), { statusCode: 400 });
+  }
+
+  let nextEmail = profile.email;
+  if (typeof updates.email === 'string' && updates.email.trim()) {
+    const normalized = normalizeEmail(updates.email);
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalized)) {
+      throw Object.assign(new Error('Please enter a valid email address.'), { statusCode: 400 });
+    }
+    if (normalized !== user.email && db.users.some((u) => u.email === normalized)) {
+      throw Object.assign(new Error('Another account already uses this email address.'), {
+        statusCode: 409,
+      });
+    }
+    nextEmail = normalized;
+    user.email = normalized;
+  }
+
+  if (typeof updates.newPassword === 'string' && updates.newPassword.length > 0) {
+    if (updates.newPassword.length < 6) {
+      throw Object.assign(new Error('New password must be at least 6 characters long.'), {
+        statusCode: 400,
+      });
+    }
+    user.passwordHash = hashPassword(updates.newPassword);
+  }
+
+  const allowedStatuses: UserProfile['internshipStatus'][] = [
+    'Active',
+    'Completed',
+    'Suspended',
+    'Pending',
+  ];
+  const nextStatus =
+    updates.internshipStatus && allowedStatuses.includes(updates.internshipStatus)
+      ? updates.internshipStatus
+      : profile.internshipStatus;
+
+  const rawYear =
+    updates.graduationYear !== undefined ? Number(updates.graduationYear) : profile.graduationYear;
+  const graduationYear =
+    Number.isFinite(rawYear) && rawYear >= 2000 && rawYear <= 2040
+      ? Math.round(rawYear)
+      : profile.graduationYear;
+
+  let assignedFacultyUid = profile.assignedFacultyUid;
+  let assignedFacultyName = profile.assignedFacultyName;
+  if (updates.assignedFacultyUid !== undefined) {
+    const resolved = resolveStaffMember(db, updates.assignedFacultyUid);
+    assignedFacultyUid = resolved?.uid;
+    assignedFacultyName = resolved?.fullName;
+  }
+
+  const nextProfile: UserProfile = {
+    ...profile,
+    fullName:
+      updates.fullName !== undefined
+        ? normalizeBoundedString(updates.fullName, 2, 120, profile.fullName)
+        : profile.fullName,
+    email: nextEmail,
+    phoneNumber:
+      updates.phoneNumber !== undefined
+        ? normalizeBoundedString(updates.phoneNumber, 5, 30, 'Not provided')
+        : profile.phoneNumber,
+    collegeName:
+      updates.collegeName !== undefined
+        ? normalizeBoundedString(updates.collegeName, 2, 160, profile.collegeName)
+        : profile.collegeName,
+    degree:
+      updates.degree !== undefined
+        ? normalizeBoundedString(updates.degree, 2, 120, profile.degree)
+        : profile.degree,
+    graduationYear,
+    internshipStatus: nextStatus,
+    programId:
+      typeof updates.programId === 'string' && updates.programId.trim()
+        ? updates.programId.trim().slice(0, 120)
+        : profile.programId,
+    updatedAt: nowIso(),
+  };
+
+  if (assignedFacultyUid) {
+    nextProfile.assignedFacultyUid = assignedFacultyUid;
+    nextProfile.assignedFacultyName = assignedFacultyName;
+  } else {
+    delete nextProfile.assignedFacultyUid;
+    delete nextProfile.assignedFacultyName;
+  }
+
+  db.users[uIdx] = user;
+  db.profiles[pIdx] = nextProfile;
+  recalculateLeaderboardEntry(db, targetUid);
+  await persistDb(db);
+  return nextProfile;
+}
+
+export async function deleteStudentBySuperAdmin(targetUid: string): Promise<void> {
+  const db = getDb();
+  const user = db.users.find((u) => u.uid === targetUid);
+  if (!user || user.role !== 'student') {
+    throw Object.assign(new Error('Student account not found.'), { statusCode: 404 });
+  }
+  if (user.isDemo) {
+    throw Object.assign(new Error('Demo preview accounts cannot be deleted.'), {
+      statusCode: 400,
+    });
+  }
+
+  db.users = db.users.filter((u) => u.uid !== targetUid);
+  db.profiles = db.profiles.filter((p) => p.uid !== targetUid);
+  db.lessonProgress = db.lessonProgress.filter((lp) => lp.studentUid !== targetUid);
+  db.lessonNotes = db.lessonNotes.filter((ln) => ln.studentUid !== targetUid);
+  db.assignmentSubmissions = db.assignmentSubmissions.filter((s) => s.studentUid !== targetUid);
+  db.projectSubmissions = db.projectSubmissions.filter((s) => s.studentUid !== targetUid);
+  db.evaluations = db.evaluations.filter((e) => e.studentUid !== targetUid);
+  db.quizAttempts = db.quizAttempts.filter((qa) => qa.studentUid !== targetUid);
+  db.certificates = db.certificates.filter((c) => c.studentUid !== targetUid);
+  db.leaderboard = db.leaderboard.filter((l) => l.studentUid !== targetUid);
+  db.assignments.forEach((a) => {
+    if (Array.isArray(a.assignedStudentUids) && a.assignedStudentUids.includes(targetUid)) {
+      a.assignedStudentUids = a.assignedStudentUids.filter((id) => id !== targetUid);
+    }
+  });
+
   await persistDb(db);
 }

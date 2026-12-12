@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
+  Activity,
   Edit3,
   GraduationCap,
   KeyRound,
@@ -14,12 +15,18 @@ import {
   Users,
 } from 'lucide-react';
 import type { StaffAccountSummary } from '../../lib/portalService';
+import type { Assignment, Evaluation, SyllabusModule, UserProfile } from '../../types/portal';
 import { EmptyState, ResponsiveModal, StatusTag, formatPortalDateTime } from '../ui/PortalPrimitives';
 
 interface AdminStaffViewProps {
   currentUserUid: string;
   staff: StaffAccountSummary[];
   loading: boolean;
+  modules?: SyllabusModule[];
+  assignments?: Assignment[];
+  students?: UserProfile[];
+  evaluations?: Evaluation[];
+  onOpenTracker?: () => void;
   onCreateStaff: (params: {
     fullName: string;
     email: string;
@@ -46,6 +53,11 @@ export function AdminStaffView({
   currentUserUid,
   staff,
   loading,
+  modules = [],
+  assignments = [],
+  students = [],
+  evaluations = [],
+  onOpenTracker,
   onCreateStaff,
   onUpdateStaff,
   onDeleteStaff,
@@ -232,14 +244,26 @@ export function AdminStaffView({
             Add teaching faculty mentors, promote Super Admins, suspend access, or reset passwords.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={openCreateModal}
-          className="cursor-pointer inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-xl shadow-xs transition-colors whitespace-nowrap shrink-0"
-        >
-          <Plus className="w-4 h-4" />
-          Add Faculty / Admin
-        </button>
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          {onOpenTracker && (
+            <button
+              type="button"
+              onClick={onOpenTracker}
+              className="cursor-pointer inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-xl transition-colors whitespace-nowrap"
+            >
+              <Activity className="w-4 h-4" />
+              Faculty &amp; Student Tracker
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={openCreateModal}
+            className="cursor-pointer inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-xl shadow-xs transition-colors whitespace-nowrap shrink-0"
+          >
+            <Plus className="w-4 h-4" />
+            Add Faculty / Admin
+          </button>
+        </div>
       </div>
 
       {/* Role Hierarchy Summary Cards */}
@@ -367,6 +391,16 @@ export function AdminStaffView({
             const isSuper = member.role === 'super_admin';
             const isSuspended = member.internshipStatus === 'Suspended';
             const isBusy = busyUid === member.uid;
+            const modCount = modules.filter((m) => m.assignedFacultyUid === member.uid).length;
+            const asgnCount = assignments.filter(
+              (a) => (a.assignedFacultyUid || a.createdByUid) === member.uid
+            ).length;
+            const studentCount = students.filter(
+              (s) => s.assignedFacultyUid === member.uid
+            ).length;
+            const evalCount = evaluations.filter(
+              (ev) => ev.evaluatorUid === member.uid
+            ).length;
 
             return (
               <div
@@ -413,6 +447,21 @@ export function AdminStaffView({
                       </span>
                     )}
                     <span>· Updated {formatPortalDateTime(member.updatedAt)}</span>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 pt-1 text-[11px] font-medium tabular-nums">
+                    <span className="px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-700 border border-indigo-200/80">
+                      {modCount} {modCount === 1 ? 'Module' : 'Modules'}
+                    </span>
+                    <span className="px-2 py-0.5 rounded-md bg-blue-50 text-blue-700 border border-blue-200/80">
+                      {asgnCount} {asgnCount === 1 ? 'Assignment Given' : 'Assignments Given'}
+                    </span>
+                    <span className="px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200/80">
+                      {studentCount} {studentCount === 1 ? 'Mentored Student' : 'Mentored Students'}
+                    </span>
+                    <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 border border-slate-200">
+                      {evalCount} Graded
+                    </span>
                   </div>
                 </div>
 

@@ -34,8 +34,19 @@ export interface UserProfile {
   role: UserRole;
   internshipStatus: InternshipStatus;
   programId: string;
+  assignedFacultyUid?: string;
+  assignedFacultyName?: string;
   createdAt?: unknown;
   updatedAt?: unknown;
+}
+
+export interface StaffProfileSummary {
+  uid: string;
+  fullName: string;
+  email: string;
+  role: 'admin' | 'super_admin';
+  degree: string;
+  internshipStatus: InternshipStatus;
 }
 
 export interface InternshipProgram {
@@ -71,6 +82,10 @@ export interface SyllabusModule {
   isPublished: boolean;
   facultyCompleted?: boolean;
   facultyCompletedAt?: string;
+  assignedFacultyUid?: string;
+  assignedFacultyName?: string;
+  createdByUid?: string;
+  updatedByUid?: string;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -128,6 +143,11 @@ export interface Assignment {
   assignedToAll: boolean;
   assignedStudentUids: string[];
   isPublished: boolean;
+  createdByUid?: string;
+  createdByName?: string;
+  assignedFacultyUid?: string;
+  assignedFacultyName?: string;
+  updatedByUid?: string;
   createdAt?: unknown;
   updatedAt?: unknown;
 }

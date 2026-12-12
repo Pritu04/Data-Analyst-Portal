@@ -11,6 +11,7 @@ import {
   Plus,
   Trash2,
   Unlock,
+  UserCheck,
 } from 'lucide-react';
 import {
   Assignment,
@@ -20,6 +21,7 @@ import {
   Lesson,
   Project,
   ProjectSubmission,
+  StaffProfileSummary,
   SyllabusModule,
   UserProfile,
 } from '../../types/portal';
@@ -38,26 +40,34 @@ export function AdminAssignmentsView({
   modules,
   lessons = [],
   students,
+  staffProfiles = [],
+  isSuperAdmin = false,
   onSaveAssignment,
   onDeleteAssignment,
   onAttachFile,
+  onAssignAssignmentFaculty,
 }: {
   assignments: Assignment[];
   assignmentFiles: AssignmentFile[];
   modules: SyllabusModule[];
   lessons?: Lesson[];
   students: UserProfile[];
+  staffProfiles?: StaffProfileSummary[];
+  isSuperAdmin?: boolean;
   onSaveAssignment: (
     asgn: Omit<Assignment, 'id' | 'createdAt' | 'updatedAt'>,
     existingId?: string
   ) => Promise<string>;
   onDeleteAssignment: (id: string) => Promise<void>;
   onAttachFile: (file: Omit<AssignmentFile, 'id' | 'createdAt'>) => Promise<void>;
+  onAssignAssignmentFaculty?: (assignmentId: string, facultyUid: string) => Promise<void>;
 }) {
   const [trackFilter, setTrackFilter] = useState<
     'all' | 'excel' | 'sql' | 'stats' | 'powerbi' | 'tableau' | 'python' | 'core'
   >('all');
   const [scopeFilter, setScopeFilter] = useState<'all' | 'module' | 'chapter'>('all');
+  const [facultyFilter, setFacultyFilter] = useState<string>('all');
+  const [assigningFacultyId, setAssigningFacultyId] = useState<string | null>(null);
 
   const [modalOpen, setModalOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | undefined>(undefined);
@@ -73,8 +83,15 @@ export function AdminAssignmentsView({
   const [assignedToAll, setAssignedToAll] = useState(true);
   const [selectedStudentUids, setSelectedStudentUids] = useState<string[]>([]);
   const [isPublished, setIsPublished] = useState(true);
+  const [assignedFacultyUid, setAssignedFacultyUid] = useState('');
   const [datasetFile, setDatasetFile] = useState<File | null>(null);
   const [saving, setSaving] = useState(false);
+
+  const staffNameByUid = useMemo(() => {
+    const map = new Map<string, string>();
+    staffProfiles.forEach((s) => map.set(s.uid, s.fullName));
+    return map;
+  }, [staffProfiles]);
 
   const isExcelAsgn = (a: Assignment) =>
     a.id.startsWith('excel_asgn_') || a.moduleId.startsWith('excel_mod_');
@@ -114,6 +131,12 @@ export function AdminAssignmentsView({
 
     if (!matchesTrack) return false;
 
+    const ownerUid = a.assignedFacultyUid || a.createdByUid || '';
+    if (facultyFilter === 'unassigned' && ownerUid) return false;
+    if (facultyFilter !== 'all' && facultyFilter !== 'unassigned' && ownerUid !== facultyFilter) {
+      return false;
+    }
+
     const isChapter = a.assignmentScope === 'chapter' || Boolean(a.lessonId);
     if (scopeFilter === 'chapter') return isChapter;
     if (scopeFilter === 'module') return !isChapter;
@@ -143,6 +166,11 @@ export function AdminAssignmentsView({
     setAssignedToAll(true);
     setSelectedStudentUids([]);
     setIsPublished(true);
+    setAssignedFacultyUid(
+      facultyFilter !== 'all' && facultyFilter !== 'unassigned'
+        ? facultyFilter
+        : modules.find((m) => m.id === defaultModId)?.assignedFacultyUid || ''
+    );
     setDatasetFile(null);
     setModalOpen(true);
   };
@@ -162,6 +190,7 @@ export function AdminAssignmentsView({
     setAssignedToAll(a.assignedToAll);
     setSelectedStudentUids(a.assignedStudentUids);
     setIsPublished(a.isPublished);
+    setAssignedFacultyUid(a.assignedFacultyUid || a.createdByUid || '');
     setDatasetFile(null);
     setModalOpen(true);
   };
@@ -181,6 +210,9 @@ export function AdminAssignmentsView({
       const effectiveLessonId = assignmentScope === 'chapter' ? lessonId : '';
       const matchedLesson = effectiveLessonId
         ? lessons.find((l) => l.id === effectiveLessonId)
+        : undefined;
+      const selectedFaculty = assignedFacultyUid
+        ? staffProfiles.find((s) => s.uid === assignedFacultyUid)
         : undefined;
 
       const savedId = await onSaveAssignment(
@@ -202,6 +234,12 @@ export function AdminAssignmentsView({
           assignedToAll,
           assignedStudentUids: assignedToAll ? [] : selectedStudentUids,
           isPublished,
+          ...(isSuperAdmin
+            ? {
+                assignedFacultyUid: assignedFacultyUid || '',
+                assignedFacultyName: selectedFaculty?.fullName || '',
+              }
+            : {}),
         },
         editingId
       );
@@ -296,6 +334,23 @@ export function AdminAssignmentsView({
             ))}
           </div>
 
+          {staffProfiles.length > 0 && (
+            <select
+              value={facultyFilter}
+              onChange={(e) => setFacultyFilter(e.target.value)}
+              aria-label="Filter assignments by faculty owner"
+              className="px-3 py-2 min-h-[44px] text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500"
+            >
+              <option value="all">All Faculty</option>
+              <option value="unassigned">Unassigned / Curriculum</option>
+              {staffProfiles.map((st) => (
+                <option key={st.uid} value={st.uid}>
+                  {st.fullName}
+                </option>
+              ))}
+            </select>
+          )}
+
           <button
             type="button"
             onClick={openCreateModal}
@@ -376,6 +431,24 @@ export function AdminAssignmentsView({
                         Datasets: {files.map((f) => f.fileName).join(', ')}
                       </div>
                     )}
+                    <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                      <span
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium border ${
+                          a.assignedFacultyUid || a.createdByUid
+                            ? 'bg-indigo-50 text-indigo-800 border-indigo-200'
+                            : 'bg-slate-50 text-slate-500 border-slate-200'
+                        }`}
+                      >
+                        <UserCheck className="w-3 h-3 shrink-0" />
+                        Given by:{' '}
+                        {a.assignedFacultyName ||
+                          a.createdByName ||
+                          (a.assignedFacultyUid
+                            ? staffNameByUid.get(a.assignedFacultyUid)
+                            : undefined) ||
+                          'Unassigned / Curriculum'}
+                      </span>
+                    </div>
                   </div>
 
                   <div className="flex items-center gap-1 shrink-0">
@@ -419,11 +492,36 @@ export function AdminAssignmentsView({
                   <span>
                     Due {a.dueDate} · {a.maxMarks} marks
                   </span>
-                  <span>
-                    {a.assignedToAll
-                      ? 'All Students'
-                      : `${a.assignedStudentUids.length} Selected`}
-                  </span>
+                  <div className="flex items-center gap-2">
+                    {isSuperAdmin && onAssignAssignmentFaculty && staffProfiles.length > 0 && (
+                      <select
+                        value={a.assignedFacultyUid || ''}
+                        disabled={assigningFacultyId === a.id}
+                        onChange={async (e) => {
+                          setAssigningFacultyId(a.id);
+                          try {
+                            await onAssignAssignmentFaculty(a.id, e.target.value);
+                          } finally {
+                            setAssigningFacultyId(null);
+                          }
+                        }}
+                        aria-label={`Assign faculty owner for ${a.title}`}
+                        className="font-sans px-2 py-1 text-[11px] font-medium text-slate-700 bg-slate-50 border border-slate-200 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                      >
+                        <option value="">Unassigned</option>
+                        {staffProfiles.map((st) => (
+                          <option key={st.uid} value={st.uid}>
+                            {st.fullName}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                    <span>
+                      {a.assignedToAll
+                        ? 'All Students'
+                        : `${a.assignedStudentUids.length} Selected`}
+                    </span>
+                  </div>
                 </div>
               </div>
             );
@@ -619,6 +717,26 @@ export function AdminAssignmentsView({
                 ))}
               </div>
             )}
+            {isSuperAdmin && staffProfiles.length > 0 && (
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Faculty Owner (Given By)
+                </label>
+                <select
+                  value={assignedFacultyUid}
+                  onChange={(e) => setAssignedFacultyUid(e.target.value)}
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white"
+                >
+                  <option value="">Unassigned / Curriculum</option>
+                  {staffProfiles.map((st) => (
+                    <option key={st.uid} value={st.uid}>
+                      {st.fullName} ({st.role === 'super_admin' ? 'Super Admin' : 'Faculty'})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
             <div className="flex flex-wrap gap-4">
               <label className="flex items-center gap-2 text-sm text-slate-700 cursor-pointer">
                 <input
@@ -667,6 +785,7 @@ export function AdminSubmissionsView({
   assignmentSubmissions,
   projectSubmissions,
   evaluations,
+  staffProfiles = [],
   onEvaluate,
 }: {
   assignments: Assignment[];
@@ -674,6 +793,7 @@ export function AdminSubmissionsView({
   assignmentSubmissions: AssignmentSubmission[];
   projectSubmissions: ProjectSubmission[];
   evaluations: Evaluation[];
+  staffProfiles?: StaffProfileSummary[];
   onEvaluate: (params: {
     targetType: 'assignment' | 'project';
     targetId: string;
@@ -692,16 +812,28 @@ export function AdminSubmissionsView({
   const [feedback, setFeedback] = useState('');
   const [saving, setSaving] = useState(false);
 
+  const staffNameByUid = useMemo(() => {
+    const map = new Map<string, string>();
+    staffProfiles.forEach((s) => map.set(s.uid, s.fullName));
+    return map;
+  }, [staffProfiles]);
+
   const combined = [
     ...assignmentSubmissions.map((s) => {
       const asgn = assignments.find((a) => a.id === s.assignmentId);
       const historyCount = Array.isArray(s.submissionHistory) ? s.submissionHistory.length : 0;
+      const givenByName =
+        asgn?.assignedFacultyName ||
+        asgn?.createdByName ||
+        (asgn?.assignedFacultyUid ? staffNameByUid.get(asgn.assignedFacultyUid) : undefined) ||
+        '';
       return {
         key: `assignment:${s.id}`,
         targetType: 'assignment' as const,
         targetId: s.assignmentId,
         submissionId: s.id,
         title: asgn?.title || 'Assignment',
+        givenByName,
         scopeLabel:
           asgn?.assignmentScope === 'chapter' || asgn?.lessonId
             ? `Chapter: ${asgn.lessonTitle || 'Lesson'}`
@@ -729,6 +861,7 @@ export function AdminSubmissionsView({
         targetId: s.projectId,
         submissionId: s.id,
         title: proj?.title || 'Project',
+        givenByName: '',
         scopeLabel: 'Capstone Project',
         maxMarks: proj?.maxMarks || 150,
         studentUid: s.studentUid,
@@ -787,6 +920,7 @@ export function AdminSubmissionsView({
           <h3 className="text-lg font-bold text-slate-900">{item.title}</h3>
           <p className="text-xs text-slate-600 mt-0.5">
             Submitted by <strong>{item.studentName}</strong>
+            {item.givenByName ? ` · Given by ${item.givenByName}` : ''}
           </p>
           <div className="flex flex-wrap items-center gap-3 text-[11px] font-mono text-slate-500 mt-1.5 tabular-nums">
             <span>Submitted: {formatPortalDateTime(item.submittedAt)}</span>
@@ -842,9 +976,12 @@ export function AdminSubmissionsView({
           Previously graded:{' '}
           <strong>
             {existingEval.marks} / {existingEval.maxMarks}
-          </strong>{' '}
+          </strong>
+          {existingEval.evaluatorUid
+            ? ` by ${staffNameByUid.get(existingEval.evaluatorUid) || existingEval.evaluatorUid}`
+            : ''}
           {existingEval.evaluatedAt
-            ? `on ${formatPortalDateTime(existingEval.evaluatedAt)}`
+            ? ` on ${formatPortalDateTime(existingEval.evaluatedAt)}`
             : ''}
         </div>
       )}

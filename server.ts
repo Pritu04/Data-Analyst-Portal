@@ -11,9 +11,12 @@ import {
   type SessionPayload,
   adminEvaluateSubmission,
   adminUpdateStudentStatus,
+  assignAssignmentFaculty,
+  assignModuleFaculty,
   createAssignmentFile,
   createLessonResource,
   createStaffAccount,
+  createStudentBySuperAdmin,
   deleteAnnouncement,
   deleteAssignment,
   deleteLesson,
@@ -24,6 +27,7 @@ import {
   deleteQuiz,
   deleteQuizQuestion,
   deleteStaffAccount,
+  deleteStudentBySuperAdmin,
   getAuthSetupStatus,
   getBootstrapData,
   getStorageMode,
@@ -56,6 +60,7 @@ import {
   updateCertificateDetails,
   updateCertificateStatus,
   updateStaffAccount,
+  updateStudentBySuperAdmin,
   updateStudentProfile,
   verifyCertificateById,
   verifySessionToken,
@@ -493,7 +498,10 @@ app.post(
   async (req: AuthenticatedRequest, res: Response) => {
     try {
       const { id, ...mod } = req.body || {};
-      const savedId = await saveModule(mod, id ? String(id) : undefined);
+      const savedId = await saveModule(mod, id ? String(id) : undefined, {
+        uid: req.user!.uid,
+        role: req.user!.role,
+      });
       res.json({ id: savedId });
     } catch (err) {
       sendError(res, err, 'Unable to save module.');
@@ -579,7 +587,10 @@ app.post(
   async (req: AuthenticatedRequest, res: Response) => {
     try {
       const { id, ...asgn } = req.body || {};
-      const savedId = await saveAssignment(asgn, id ? String(id) : undefined);
+      const savedId = await saveAssignment(asgn, id ? String(id) : undefined, {
+        uid: req.user!.uid,
+        role: req.user!.role,
+      });
       res.json({ id: savedId });
     } catch (err) {
       sendError(res, err, 'Unable to save assignment.');
@@ -881,6 +892,82 @@ app.delete(
       res.json({ ok: true });
     } catch (err) {
       sendError(res, err, 'Unable to delete faculty or admin account.');
+    }
+  }
+);
+
+app.post(
+  '/api/super-admin/students',
+  requireAuth,
+  requireSuperAdmin,
+  async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const student = await createStudentBySuperAdmin(req.body || {});
+      res.status(201).json({ student });
+    } catch (err) {
+      sendError(res, err, 'Unable to create student account.');
+    }
+  }
+);
+
+app.put(
+  '/api/super-admin/students/:uid',
+  requireAuth,
+  requireSuperAdmin,
+  async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const student = await updateStudentBySuperAdmin(req.params.uid, req.body || {});
+      res.json({ student });
+    } catch (err) {
+      sendError(res, err, 'Unable to update student account.');
+    }
+  }
+);
+
+app.delete(
+  '/api/super-admin/students/:uid',
+  requireAuth,
+  requireSuperAdmin,
+  async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      await deleteStudentBySuperAdmin(req.params.uid);
+      res.json({ ok: true });
+    } catch (err) {
+      sendError(res, err, 'Unable to delete student account.');
+    }
+  }
+);
+
+app.put(
+  '/api/super-admin/modules/:id/faculty',
+  requireAuth,
+  requireSuperAdmin,
+  async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const module = await assignModuleFaculty(
+        req.params.id,
+        typeof req.body?.facultyUid === 'string' ? req.body.facultyUid : ''
+      );
+      res.json({ module });
+    } catch (err) {
+      sendError(res, err, 'Unable to assign module faculty.');
+    }
+  }
+);
+
+app.put(
+  '/api/super-admin/assignments/:id/faculty',
+  requireAuth,
+  requireSuperAdmin,
+  async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const assignment = await assignAssignmentFaculty(
+        req.params.id,
+        typeof req.body?.facultyUid === 'string' ? req.body.facultyUid : ''
+      );
+      res.json({ assignment });
+    } catch (err) {
+      sendError(res, err, 'Unable to assign assignment faculty.');
     }
   }
 );

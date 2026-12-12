@@ -16,12 +16,14 @@ import {
   Plus,
   Send,
   Trash2,
+  UserCheck,
 } from 'lucide-react';
 import {
   Assignment,
   AssignmentFile,
   Lesson,
   LessonResource,
+  StaffProfileSummary,
   SyllabusModule,
   UserProfile,
 } from '../../types/portal';
@@ -154,8 +156,11 @@ export function AdminSyllabusView({
   lessons = [],
   assignments = [],
   students = [],
+  staffProfiles = [],
+  isSuperAdmin = false,
   onSaveModule,
   onDeleteModule,
+  onAssignModuleFaculty,
   onSaveLesson,
   onDeleteLesson,
   onSaveAssignment,
@@ -167,11 +172,14 @@ export function AdminSyllabusView({
   lessons?: Lesson[];
   assignments?: Assignment[];
   students?: UserProfile[];
+  staffProfiles?: StaffProfileSummary[];
+  isSuperAdmin?: boolean;
   onSaveModule: (
     mod: Omit<SyllabusModule, 'id' | 'createdAt' | 'updatedAt'>,
     existingId?: string
   ) => Promise<void>;
   onDeleteModule: (id: string) => Promise<void>;
+  onAssignModuleFaculty?: (moduleId: string, facultyUid: string) => Promise<void>;
   onSaveLesson?: (
     les: Omit<Lesson, 'id' | 'createdAt' | 'updatedAt'>,
     existingId?: string
@@ -186,6 +194,8 @@ export function AdminSyllabusView({
   onOpenTeachingMode?: (moduleId: string, lessonId?: string) => void;
 }) {
   const [trackFilter, setTrackFilter] = useState<CourseTrackFilter>('all');
+  const [facultyFilter, setFacultyFilter] = useState<string>('all');
+  const [assigningFacultyId, setAssigningFacultyId] = useState<string | null>(null);
 
   // Module Action Popup state
   const [selectedModuleId, setSelectedModuleId] = useState<string | null>(null);
@@ -201,6 +211,7 @@ export function AdminSyllabusView({
   const [objectivesText, setObjectivesText] = useState('');
   const [practicalExercise, setPracticalExercise] = useState('');
   const [isPublished, setIsPublished] = useState(true);
+  const [modAssignedFacultyUid, setModAssignedFacultyUid] = useState('');
   const [savingModule, setSavingModule] = useState(false);
 
   // Quick Lesson Modal state (triggered from Module Action Popup)
@@ -229,19 +240,37 @@ export function AdminSyllabusView({
   const [asgnAssignedToAll, setAsgnAssignedToAll] = useState(true);
   const [asgnSelectedStudents, setAsgnSelectedStudents] = useState<string[]>([]);
   const [asgnPublished, setAsgnPublished] = useState(true);
+  const [asgnAssignedFacultyUid, setAsgnAssignedFacultyUid] = useState('');
   const [asgnDatasetFile, setAsgnDatasetFile] = useState<File | null>(null);
   const [savingAsgn, setSavingAsgn] = useState(false);
 
+  const staffNameByUid = useMemo(() => {
+    const map = new Map<string, string>();
+    staffProfiles.forEach((s) => map.set(s.uid, s.fullName));
+    return map;
+  }, [staffProfiles]);
+
   const visibleModules = useMemo(() => {
-    if (trackFilter === 'excel') return modules.filter(isExcelModule);
-    if (trackFilter === 'sql') return modules.filter(isSqlModule);
-    if (trackFilter === 'stats') return modules.filter(isStatsModule);
-    if (trackFilter === 'powerbi') return modules.filter(isPowerBIModule);
-    if (trackFilter === 'tableau') return modules.filter(isTableauModule);
-    if (trackFilter === 'python') return modules.filter(isPythonModule);
-    if (trackFilter === 'core') return modules.filter(isCoreModule);
-    return modules;
-  }, [modules, trackFilter]);
+    const byTrack =
+      trackFilter === 'excel'
+        ? modules.filter(isExcelModule)
+        : trackFilter === 'sql'
+          ? modules.filter(isSqlModule)
+          : trackFilter === 'stats'
+            ? modules.filter(isStatsModule)
+            : trackFilter === 'powerbi'
+              ? modules.filter(isPowerBIModule)
+              : trackFilter === 'tableau'
+                ? modules.filter(isTableauModule)
+                : trackFilter === 'python'
+                  ? modules.filter(isPythonModule)
+                  : trackFilter === 'core'
+                    ? modules.filter(isCoreModule)
+                    : modules;
+    if (facultyFilter === 'all') return byTrack;
+    if (facultyFilter === 'unassigned') return byTrack.filter((m) => !m.assignedFacultyUid);
+    return byTrack.filter((m) => m.assignedFacultyUid === facultyFilter);
+  }, [modules, trackFilter, facultyFilter]);
 
   const activePopupModule = useMemo(
     () => (selectedModuleId ? modules.find((m) => m.id === selectedModuleId) || null : null),
@@ -283,6 +312,9 @@ export function AdminSyllabusView({
     setObjectivesText('');
     setPracticalExercise('');
     setIsPublished(true);
+    setModAssignedFacultyUid(
+      facultyFilter !== 'all' && facultyFilter !== 'unassigned' ? facultyFilter : ''
+    );
     setModuleModalOpen(true);
   };
 
@@ -295,6 +327,7 @@ export function AdminSyllabusView({
     setObjectivesText(m.objectives.join('\n'));
     setPracticalExercise(m.practicalExercise);
     setIsPublished(m.isPublished);
+    setModAssignedFacultyUid(m.assignedFacultyUid || '');
     setModuleModalOpen(true);
   };
 
@@ -303,6 +336,9 @@ export function AdminSyllabusView({
     setSavingModule(true);
     try {
       const existing = modules.find((m) => m.id === editingId);
+      const selectedFaculty = modAssignedFacultyUid
+        ? staffProfiles.find((s) => s.uid === modAssignedFacultyUid)
+        : undefined;
       await onSaveModule(
         {
           programId: existing?.programId || programId || V2_PROGRAM_ID,
@@ -316,6 +352,12 @@ export function AdminSyllabusView({
           practicalExercise,
           orderIndex: existing ? existing.orderIndex : modules.length + 1,
           isPublished,
+          ...(isSuperAdmin
+            ? {
+                assignedFacultyUid: modAssignedFacultyUid || '',
+                assignedFacultyName: selectedFaculty?.fullName || '',
+              }
+            : {}),
         },
         editingId
       );
@@ -412,6 +454,7 @@ export function AdminSyllabusView({
     setAsgnAssignedToAll(true);
     setAsgnSelectedStudents([]);
     setAsgnPublished(true);
+    setAsgnAssignedFacultyUid(targetMod?.assignedFacultyUid || '');
     setAsgnDatasetFile(null);
     setAssignmentModalOpen(true);
   };
@@ -431,6 +474,7 @@ export function AdminSyllabusView({
     setAsgnAssignedToAll(a.assignedToAll);
     setAsgnSelectedStudents(a.assignedStudentUids);
     setAsgnPublished(a.isPublished);
+    setAsgnAssignedFacultyUid(a.assignedFacultyUid || a.createdByUid || '');
     setAsgnDatasetFile(null);
     setAssignmentModalOpen(true);
   };
@@ -445,6 +489,9 @@ export function AdminSyllabusView({
       const effectiveLessonId = asgnScope === 'chapter' ? asgnLessonId : '';
       const matchedLesson = effectiveLessonId
         ? lessons.find((l) => l.id === effectiveLessonId)
+        : undefined;
+      const selectedFaculty = asgnAssignedFacultyUid
+        ? staffProfiles.find((s) => s.uid === asgnAssignedFacultyUid)
         : undefined;
       const savedId = await onSaveAssignment(
         {
@@ -465,6 +512,12 @@ export function AdminSyllabusView({
           assignedToAll: asgnAssignedToAll,
           assignedStudentUids: asgnAssignedToAll ? [] : asgnSelectedStudents,
           isPublished: asgnPublished,
+          ...(isSuperAdmin
+            ? {
+                assignedFacultyUid: asgnAssignedFacultyUid || '',
+                assignedFacultyName: selectedFaculty?.fullName || '',
+              }
+            : {}),
         },
         editingAsgnId
       );
@@ -534,14 +587,33 @@ export function AdminSyllabusView({
           ))}
         </div>
 
-        <button
-          type="button"
-          onClick={openCreateModule}
-          className="inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[44px] text-sm font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-xl shadow-xs transition-colors shrink-0 cursor-pointer"
-        >
-          <Plus className="w-4 h-4" />
-          Add Module
-        </button>
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          {staffProfiles.length > 0 && (
+            <select
+              value={facultyFilter}
+              onChange={(e) => setFacultyFilter(e.target.value)}
+              aria-label="Filter modules by assigned faculty"
+              className="px-3 py-2.5 min-h-[44px] text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500"
+            >
+              <option value="all">All Faculty Owners</option>
+              <option value="unassigned">Unassigned Modules</option>
+              {staffProfiles.map((st) => (
+                <option key={st.uid} value={st.uid}>
+                  {st.fullName} ({st.role === 'super_admin' ? 'Super Admin' : 'Faculty'})
+                </option>
+              ))}
+            </select>
+          )}
+
+          <button
+            type="button"
+            onClick={openCreateModule}
+            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[44px] text-sm font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-xl shadow-xs transition-colors shrink-0 cursor-pointer"
+          >
+            <Plus className="w-4 h-4" />
+            Add Module
+          </button>
+        </div>
       </div>
 
       {/* Helper note */}
@@ -658,6 +730,25 @@ export function AdminSyllabusView({
                         )}
                       </ul>
                     )}
+
+                    <div className="pt-1 flex items-center gap-1.5">
+                      <span
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium border ${
+                          m.assignedFacultyUid
+                            ? 'bg-indigo-50 text-indigo-800 border-indigo-200'
+                            : 'bg-slate-50 text-slate-500 border-slate-200'
+                        }`}
+                      >
+                        <UserCheck className="w-3 h-3 shrink-0" />
+                        <span className="truncate max-w-[200px]">
+                          Faculty:{' '}
+                          {m.assignedFacultyName ||
+                            (m.assignedFacultyUid
+                              ? staffNameByUid.get(m.assignedFacultyUid) || 'Assigned'
+                              : 'Unassigned')}
+                        </span>
+                      </span>
+                    </div>
                   </div>
                 </div>
 
@@ -850,18 +941,51 @@ export function AdminSyllabusView({
               )}
             </div>
 
-            {/* Module Overview */}
-            {activePopupModule.description && (
-              <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-700 leading-relaxed space-y-2">
-                <p>{activePopupModule.description}</p>
-                {activePopupModule.practicalExercise && (
-                  <p className="pt-2 border-t border-slate-200 text-slate-600">
-                    <strong className="text-slate-800">Practical Exercise:</strong>{' '}
-                    {activePopupModule.practicalExercise}
-                  </p>
+            {/* Faculty Assignment & Module Overview */}
+            <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-700 leading-relaxed space-y-2.5">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2.5 border-b border-slate-200">
+                <div className="flex items-center gap-2">
+                  <UserCheck className="w-4 h-4 text-indigo-600 shrink-0" />
+                  <span>
+                    <strong className="text-slate-900">Assigned Faculty:</strong>{' '}
+                    {activePopupModule.assignedFacultyName ||
+                      (activePopupModule.assignedFacultyUid
+                        ? staffNameByUid.get(activePopupModule.assignedFacultyUid) || 'Assigned'
+                        : 'Unassigned')}
+                  </span>
+                </div>
+                {isSuperAdmin && onAssignModuleFaculty && staffProfiles.length > 0 && (
+                  <select
+                    value={activePopupModule.assignedFacultyUid || ''}
+                    disabled={assigningFacultyId === activePopupModule.id}
+                    onChange={async (e) => {
+                      setAssigningFacultyId(activePopupModule.id);
+                      try {
+                        await onAssignModuleFaculty(activePopupModule.id, e.target.value);
+                      } finally {
+                        setAssigningFacultyId(null);
+                      }
+                    }}
+                    aria-label="Reassign module faculty"
+                    className="px-2.5 py-1.5 text-xs font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  >
+                    <option value="">Unassigned</option>
+                    {staffProfiles.map((st) => (
+                      <option key={st.uid} value={st.uid}>
+                        {st.fullName} ({st.role === 'super_admin' ? 'Super Admin' : 'Faculty'})
+                      </option>
+                    ))}
+                  </select>
                 )}
               </div>
-            )}
+              {activePopupModule.description && <p>{activePopupModule.description}</p>}
+              {activePopupModule.practicalExercise && (
+                <p className="pt-2 border-t border-slate-200 text-slate-600">
+                  <strong className="text-slate-800">Practical Exercise:</strong>{' '}
+                  {activePopupModule.practicalExercise}
+                </p>
+              )}
+            </div>
 
             {/* Chapters / Lessons in this Module */}
             <div className="space-y-2.5">
@@ -1003,6 +1127,17 @@ export function AdminSyllabusView({
                           </div>
                           <div className="text-sm font-semibold text-slate-900 mt-0.5 truncate">
                             {asgn.title}
+                          </div>
+                          <div className="text-[11px] text-slate-500 mt-0.5">
+                            Given by:{' '}
+                            <span className="font-medium text-slate-700">
+                              {asgn.assignedFacultyName ||
+                                asgn.createdByName ||
+                                (asgn.assignedFacultyUid
+                                  ? staffNameByUid.get(asgn.assignedFacultyUid)
+                                  : undefined) ||
+                                'Unassigned / Curriculum'}
+                            </span>
                           </div>
                         </div>
 
@@ -1147,6 +1282,26 @@ export function AdminSyllabusView({
               className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
             />
           </div>
+
+          {isSuperAdmin && staffProfiles.length > 0 && (
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Assigned Faculty Owner
+              </label>
+              <select
+                value={modAssignedFacultyUid}
+                onChange={(e) => setModAssignedFacultyUid(e.target.value)}
+                className="w-full px-3 py-2.5 text-sm border border-slate-300 rounded-lg bg-white"
+              >
+                <option value="">Unassigned</option>
+                {staffProfiles.map((st) => (
+                  <option key={st.uid} value={st.uid}>
+                    {st.fullName} ({st.role === 'super_admin' ? 'Super Admin' : 'Faculty'})
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
 
           <label className="inline-flex items-center gap-2 text-sm text-slate-700 cursor-pointer">
             <input
@@ -1435,6 +1590,26 @@ export function AdminSyllabusView({
                 ))}
               </div>
             )}
+            {isSuperAdmin && staffProfiles.length > 0 && (
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Faculty Owner (Given By)
+                </label>
+                <select
+                  value={asgnAssignedFacultyUid}
+                  onChange={(e) => setAsgnAssignedFacultyUid(e.target.value)}
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white"
+                >
+                  <option value="">Unassigned / Curriculum</option>
+                  {staffProfiles.map((st) => (
+                    <option key={st.uid} value={st.uid}>
+                      {st.fullName} ({st.role === 'super_admin' ? 'Super Admin' : 'Faculty'})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
             <div className="flex flex-wrap gap-4">
               <label className="flex items-center gap-2 text-sm text-slate-700 cursor-pointer">
                 <input

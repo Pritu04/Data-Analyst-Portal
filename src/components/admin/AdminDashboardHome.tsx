@@ -12,6 +12,7 @@ import {
   Pie,
 } from 'recharts';
 import {
+  Activity,
   ArrowRight,
   Award,
   BarChart3,
@@ -314,6 +315,13 @@ export function AdminDashboardHome({
             icon: ShieldCheck,
             iconClass: 'bg-purple-50 text-purple-600',
           },
+          {
+            id: 'tracking',
+            title: 'Faculty & Student Tracker',
+            detail: 'Modules, assignments & mentor tracks',
+            icon: Activity,
+            iconClass: 'bg-cyan-50 text-cyan-600',
+          },
         ]
       : []),
   ];
@@ -559,7 +567,9 @@ export function AdminDashboardHome({
               </div>
               <div className="flex items-center justify-between gap-3 py-2 border-b border-white/15">
                 <span className="text-blue-200/80">Access Role</span>
-                <span className="font-semibold text-sky-200">Administrator</span>
+                <span className="font-semibold text-sky-200">
+                  {isSuperAdmin ? 'Super Administrator' : 'Faculty Mentor'}
+                </span>
               </div>
               <div className="flex items-center justify-between gap-3 py-2">
                 <span className="text-blue-200/80">Cohort Scope</span>
@@ -571,14 +581,25 @@ export function AdminDashboardHome({
           </div>
 
           <div className="relative z-10 mt-6">
-            <button
-              type="button"
-              onClick={() => onNavigate('settings')}
-              className="cursor-pointer w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold text-blue-700 bg-white hover:bg-blue-50 rounded-xl shadow-sm transition-colors"
-            >
-              <Settings className="w-3.5 h-3.5" />
-              <span>Workspace Settings</span>
-            </button>
+            {isSuperAdmin ? (
+              <button
+                type="button"
+                onClick={() => onNavigate('settings')}
+                className="cursor-pointer w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold text-blue-700 bg-white hover:bg-blue-50 rounded-xl shadow-sm transition-colors"
+              >
+                <Settings className="w-3.5 h-3.5" />
+                <span>Workspace Settings</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => onNavigate('syllabus')}
+                className="cursor-pointer w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold text-blue-700 bg-white hover:bg-blue-50 rounded-xl shadow-sm transition-colors"
+              >
+                <Layers className="w-3.5 h-3.5" />
+                <span>Manage Curriculum</span>
+              </button>
+            )}
           </div>
         </div>
       </section>

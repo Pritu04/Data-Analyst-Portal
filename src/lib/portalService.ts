@@ -17,6 +17,7 @@ import {
   Quiz,
   QuizAttempt,
   QuizQuestion,
+  StaffProfileSummary,
   SyllabusModule,
   UserProfile,
 } from '../types/portal';
@@ -40,6 +41,7 @@ export interface PortalBootstrapPayload {
   announcements: Announcement[];
   certificates: Certificate[];
   students: UserProfile[];
+  staffProfiles?: StaffProfileSummary[];
   leaderboard: LeaderboardEntry[];
 }
 
@@ -512,4 +514,84 @@ export async function deleteStaffAccount(uid: string): Promise<void> {
   await apiFetch(`/api/super-admin/staff/${encodeURIComponent(uid)}`, {
     method: 'DELETE',
   });
+}
+
+// --- Super Admin Student & Ownership Governance ---
+
+export async function createStudentBySuperAdmin(params: {
+  fullName: string;
+  email: string;
+  password: string;
+  phoneNumber?: string;
+  collegeName?: string;
+  degree?: string;
+  graduationYear?: number;
+  internshipStatus?: UserProfile['internshipStatus'];
+  programId?: string;
+  assignedFacultyUid?: string;
+}): Promise<UserProfile> {
+  const res = await apiFetch<{ student: UserProfile }>('/api/super-admin/students', {
+    method: 'POST',
+    body: JSON.stringify(params),
+  });
+  return res.student;
+}
+
+export async function updateStudentBySuperAdmin(
+  uid: string,
+  updates: {
+    fullName?: string;
+    email?: string;
+    phoneNumber?: string;
+    collegeName?: string;
+    degree?: string;
+    graduationYear?: number;
+    internshipStatus?: UserProfile['internshipStatus'];
+    programId?: string;
+    assignedFacultyUid?: string;
+    newPassword?: string;
+  }
+): Promise<UserProfile> {
+  const res = await apiFetch<{ student: UserProfile }>(
+    `/api/super-admin/students/${encodeURIComponent(uid)}`,
+    {
+      method: 'PUT',
+      body: JSON.stringify(updates),
+    }
+  );
+  return res.student;
+}
+
+export async function deleteStudentBySuperAdmin(uid: string): Promise<void> {
+  await apiFetch(`/api/super-admin/students/${encodeURIComponent(uid)}`, {
+    method: 'DELETE',
+  });
+}
+
+export async function assignModuleFaculty(
+  moduleId: string,
+  facultyUid: string
+): Promise<SyllabusModule> {
+  const res = await apiFetch<{ module: SyllabusModule }>(
+    `/api/super-admin/modules/${encodeURIComponent(moduleId)}/faculty`,
+    {
+      method: 'PUT',
+      body: JSON.stringify({ facultyUid }),
+    }
+  );
+  return res.module;
+}
+
+export async function assignAssignmentFaculty(
+  assignmentId: string,
+  facultyUid: string
+): Promise<Assignment> {
+  const res = await apiFetch<{ assignment: Assignment }>(
+    `/api/super-admin/assignments/${encodeURIComponent(assignmentId)}/faculty`,
+    {
+      method: 'PUT',
+      body: JSON.stringify({ facultyUid }),
+    }
+  );
+  return res.assignment;
 }

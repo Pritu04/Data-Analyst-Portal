@@ -50,6 +50,7 @@ import {
   AdminSettingsView,
 } from './components/admin/AdminGovernanceViews';
 import { AdminStaffView } from './components/admin/AdminStaffView';
+import { AdminTrackingView } from './components/admin/AdminTrackingView';
 import * as portalService from './lib/portalService';
 import type { StaffAccountSummary } from './lib/portalService';
 import { syncDetailedTextCurriculum } from './lib/seedData';
@@ -71,6 +72,7 @@ import {
   Quiz,
   QuizAttempt,
   QuizQuestion,
+  StaffProfileSummary,
   SyllabusModule,
   UserProfile,
 } from './types/portal';
@@ -141,6 +143,7 @@ function PortalWorkspace() {
   const [announcements, setAnnouncements] = useState<Announcement[]>([]);
   const [certificates, setCertificates] = useState<Certificate[]>([]);
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
+  const [staffProfiles, setStaffProfiles] = useState<StaffProfileSummary[]>([]);
   const [staffAccounts, setStaffAccounts] = useState<StaffAccountSummary[]>([]);
   const [loadingStaff, setLoadingStaff] = useState(false);
 
@@ -183,6 +186,7 @@ function PortalWorkspace() {
       setCertificates(data.certificates);
       setStudents(data.students);
       setLeaderboard(data.leaderboard);
+      setStaffProfiles(data.staffProfiles || []);
       if (isSuperAdmin) {
         const list = await portalService.fetchStaffAccounts().catch(() => []);
         setStaffAccounts(list);
@@ -335,6 +339,9 @@ function PortalWorkspace() {
               evaluations={evaluations}
               certificates={certificates}
               quizAttempts={quizAttempts}
+              staffProfiles={staffProfiles}
+              programs={programs}
+              isSuperAdmin={isSuperAdmin}
               onChangeStatus={async (uid, status) => {
                 await portalService.adminUpdateStudentStatus(uid, status);
                 await loadPortalData();
@@ -344,6 +351,30 @@ function PortalWorkspace() {
                 await loadPortalData();
                 return updated;
               }}
+              onCreateStudent={
+                isSuperAdmin
+                  ? async (params) => {
+                      await portalService.createStudentBySuperAdmin(params);
+                      await loadPortalData();
+                    }
+                  : undefined
+              }
+              onUpdateStudent={
+                isSuperAdmin
+                  ? async (uid, updates) => {
+                      await portalService.updateStudentBySuperAdmin(uid, updates);
+                      await loadPortalData();
+                    }
+                  : undefined
+              }
+              onDeleteStudent={
+                isSuperAdmin
+                  ? async (uid) => {
+                      await portalService.deleteStudentBySuperAdmin(uid);
+                      await loadPortalData();
+                    }
+                  : undefined
+              }
             />
           )}
           {activeTab === 'programs' && isSuperAdmin && (
@@ -388,6 +419,8 @@ function PortalWorkspace() {
               lessons={lessons}
               assignments={assignments}
               students={students}
+              staffProfiles={staffProfiles}
+              isSuperAdmin={isSuperAdmin}
               onSaveModule={async (mod, id) => {
                 await portalService.saveModule(mod, id);
                 await loadPortalData();
@@ -396,6 +429,14 @@ function PortalWorkspace() {
                 await portalService.deleteModule(id);
                 await loadPortalData();
               }}
+              onAssignModuleFaculty={
+                isSuperAdmin
+                  ? async (moduleId, facultyUid) => {
+                      await portalService.assignModuleFaculty(moduleId, facultyUid);
+                      await loadPortalData();
+                    }
+                  : undefined
+              }
               onSaveLesson={async (les, id) => {
                 await portalService.saveLesson(les, id);
                 await loadPortalData();
@@ -457,6 +498,8 @@ function PortalWorkspace() {
               modules={modules}
               lessons={lessons}
               students={students}
+              staffProfiles={staffProfiles}
+              isSuperAdmin={isSuperAdmin}
               onSaveAssignment={async (asgn, id) => {
                 const savedId = await portalService.saveAssignment(asgn, id);
                 await loadPortalData();
@@ -470,6 +513,14 @@ function PortalWorkspace() {
                 await portalService.createAssignmentFile(file);
                 await loadPortalData();
               }}
+              onAssignAssignmentFaculty={
+                isSuperAdmin
+                  ? async (assignmentId, facultyUid) => {
+                      await portalService.assignAssignmentFaculty(assignmentId, facultyUid);
+                      await loadPortalData();
+                    }
+                  : undefined
+              }
             />
           )}
           {activeTab === 'submissions' && (
@@ -479,6 +530,7 @@ function PortalWorkspace() {
               assignmentSubmissions={assignmentSubmissions}
               projectSubmissions={projectSubmissions}
               evaluations={evaluations}
+              staffProfiles={staffProfiles}
               onEvaluate={async (params) => {
                 await portalService.adminEvaluateSubmission({
                   ...params,
@@ -585,18 +637,57 @@ function PortalWorkspace() {
               currentUserUid={currentUser.uid}
               staff={staffAccounts}
               loading={loadingStaff}
+              modules={modules}
+              assignments={assignments}
+              students={students}
+              evaluations={evaluations}
+              onOpenTracker={() => navigateToTab('tracking')}
               onCreateStaff={async (params) => {
                 await portalService.createStaffAccount(params);
-                await loadStaffAccounts();
+                await Promise.all([loadStaffAccounts(), loadPortalData()]);
               }}
               onUpdateStaff={async (uid, updates) => {
                 await portalService.updateStaffAccount(uid, updates);
-                await loadStaffAccounts();
+                await Promise.all([loadStaffAccounts(), loadPortalData()]);
               }}
               onDeleteStaff={async (uid) => {
                 await portalService.deleteStaffAccount(uid);
-                await loadStaffAccounts();
+                await Promise.all([loadStaffAccounts(), loadPortalData()]);
               }}
+            />
+          )}
+          {activeTab === 'tracking' && isSuperAdmin && (
+            <AdminTrackingView
+              staffProfiles={staffProfiles}
+              staffAccounts={staffAccounts}
+              students={students}
+              programs={programs}
+              modules={modules}
+              lessons={lessons}
+              lessonProgress={lessonProgress}
+              assignments={assignments}
+              assignmentSubmissions={assignmentSubmissions}
+              projects={projects}
+              projectSubmissions={projectSubmissions}
+              evaluations={evaluations}
+              quizAttempts={quizAttempts}
+              announcements={announcements}
+              certificates={certificates}
+              onAssignModuleFaculty={async (moduleId, facultyUid) => {
+                await portalService.assignModuleFaculty(moduleId, facultyUid);
+                await loadPortalData();
+              }}
+              onAssignAssignmentFaculty={async (assignmentId, facultyUid) => {
+                await portalService.assignAssignmentFaculty(assignmentId, facultyUid);
+                await loadPortalData();
+              }}
+              onAssignStudentFaculty={async (studentUid, facultyUid) => {
+                await portalService.updateStudentBySuperAdmin(studentUid, {
+                  assignedFacultyUid: facultyUid,
+                });
+                await loadPortalData();
+              }}
+              onNavigateTab={navigateToTab}
             />
           )}
           {activeTab === 'settings' && isSuperAdmin && (

@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import {
+  Activity,
   ArrowLeft,
   Award,
   BarChart2,
@@ -68,6 +69,7 @@ export const ADMIN_NAV_ITEMS: NavItem[] = [
   { id: 'assessments', label: 'Quizzes', icon: ClipboardCheck, section: 'Coursework' },
   { id: 'certificates', label: 'Certificates', icon: Award, section: 'Governance' },
   { id: 'staff', label: 'Faculty & Admins', icon: ShieldCheck, section: 'Governance', minRole: 'super_admin' },
+  { id: 'tracking', label: 'Faculty & Student Tracker', icon: Activity, section: 'Governance', minRole: 'super_admin' },
   { id: 'settings', label: 'Settings', icon: Settings, section: 'Governance', minRole: 'super_admin' },
 ];
 

@@ -43,8 +43,20 @@ fs.writeFileSync(
 );
 
 // Ensure writable data/ and uploads/ directories exist with .htaccess guards
-fs.mkdirSync(path.join(OUT_DIR, 'data'), { recursive: true });
-fs.mkdirSync(path.join(OUT_DIR, 'uploads'), { recursive: true });
+const dataDir = path.join(OUT_DIR, 'data');
+const uploadsDir = path.join(OUT_DIR, 'uploads');
+fs.mkdirSync(dataDir, { recursive: true });
+fs.mkdirSync(uploadsDir, { recursive: true });
+const denyHtaccess = `<IfModule mod_authz_core.c>
+  Require all denied
+</IfModule>
+<IfModule !mod_authz_core.c>
+  Order allow,deny
+  Deny from all
+</IfModule>
+`;
+fs.writeFileSync(path.join(dataDir, '.htaccess'), denyHtaccess, 'utf8');
+fs.writeFileSync(path.join(uploadsDir, '.htaccess'), denyHtaccess, 'utf8');
 
 // 4. Package dist-hostinger/ into dist-hostinger.zip for direct Hostinger File Manager upload
 const CRC_TABLE = (() => {

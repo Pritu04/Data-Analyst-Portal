@@ -901,6 +901,23 @@ function build_bootstrap_data(array $state, string $uid, bool $isAdmin): array
         ? array_values(array_filter($state['profiles'], fn($p) => ($p['role'] ?? '') === 'student'))
         : [];
 
+    $staffProfiles = [];
+    if ($isAdmin) {
+        foreach ($state['profiles'] as $p) {
+            if (!is_staff_role($p['role'] ?? '')) continue;
+            $pRole = ($p['role'] ?? '') === 'super_admin' ? 'super_admin' : 'admin';
+            $staffProfiles[] = [
+                'uid' => $p['uid'],
+                'fullName' => $p['fullName'] ?? ($pRole === 'super_admin' ? 'Super Administrator' : 'Faculty Member'),
+                'email' => $p['email'] ?? '',
+                'role' => $pRole,
+                'degree' => $p['degree'] ?? ($pRole === 'super_admin' ? 'Super Administrator' : 'Analytics Faculty'),
+                'internshipStatus' => $p['internshipStatus'] ?? 'Active',
+            ];
+        }
+        usort($staffProfiles, fn($a, $b) => strcmp((string)$a['fullName'], (string)$b['fullName']));
+    }
+
     $leaderboard = $isAdmin
         ? array_values($state['leaderboard'])
         : array_values(array_filter($state['leaderboard'], fn($e) => ($e['isActive'] ?? true) !== false));
@@ -934,6 +951,7 @@ function build_bootstrap_data(array $state, string $uid, bool $isAdmin): array
         'announcements' => $announcements,
         'certificates' => $certificates,
         'students' => $students,
+        'staffProfiles' => $staffProfiles,
         'leaderboard' => $leaderboard,
     ];
 }
@@ -1002,6 +1020,23 @@ function find_profile_by_uid(array $state, string $uid): ?array
         }
     }
     return null;
+}
+
+function resolve_staff_member(array $state, mixed $facultyUid): ?array
+{
+    if (!is_string($facultyUid)) {
+        return null;
+    }
+    $clean = trim($facultyUid);
+    if ($clean === '') {
+        return null;
+    }
+    foreach ($state['profiles'] as $p) {
+        if (($p['uid'] ?? '') === $clean && is_staff_role($p['role'] ?? '')) {
+            return ['uid' => (string)$p['uid'], 'fullName' => (string)($p['fullName'] ?? 'Faculty Member')];
+        }
+    }
+    send_error(400, 'Selected faculty member was not found.');
 }
 
 function is_demo_disabled(): bool
@@ -1984,6 +2019,24 @@ if ($method === 'POST' && $uriPath === '/api/admin/modules') {
         $facultyCompletedAt = $facultyCompleted
             ? (string)($body['facultyCompletedAt'] ?? ($existingMod['facultyCompletedAt'] ?? $now))
             : null;
+
+        $assignedFacultyUid = $existingMod['assignedFacultyUid'] ?? null;
+        $assignedFacultyName = $existingMod['assignedFacultyName'] ?? null;
+        if (array_key_exists('assignedFacultyUid', $body) && (($auth['role'] ?? '') === 'super_admin' || !$existingMod)) {
+            $resolved = resolve_staff_member($state, $body['assignedFacultyUid']);
+            $assignedFacultyUid = $resolved['uid'] ?? null;
+            $assignedFacultyName = $resolved['fullName'] ?? null;
+        } elseif (!$existingMod && ($auth['role'] ?? '') === 'admin') {
+            $actorProf = find_profile_by_uid($state, $auth['uid']);
+            if ($actorProf) {
+                $assignedFacultyUid = $actorProf['uid'];
+                $assignedFacultyName = $actorProf['fullName'];
+            }
+        }
+
+        $createdByUid = $existingMod['createdByUid'] ?? $auth['uid'];
+        $updatedByUid = $auth['uid'];
+
         $record = [
             'id' => $id,
             'programId' => !empty($body['programId']) ? (string)$body['programId'] : DEFAULT_PROGRAM_ID,
@@ -1995,11 +2048,17 @@ if ($method === 'POST' && $uriPath === '/api/admin/modules') {
             'orderIndex' => (int)($body['orderIndex'] ?? 1) ?: 1,
             'isPublished' => !empty($body['isPublished']),
             'facultyCompleted' => $facultyCompleted,
+            'createdByUid' => $createdByUid,
+            'updatedByUid' => $updatedByUid,
             'createdAt' => $idx >= 0 ? ($state['modules'][$idx]['createdAt'] ?? $now) : $now,
             'updatedAt' => $now,
         ];
         if ($facultyCompletedAt !== null && $facultyCompletedAt !== '') {
             $record['facultyCompletedAt'] = $facultyCompletedAt;
+        }
+        if ($assignedFacultyUid) {
+            $record['assignedFacultyUid'] = $assignedFacultyUid;
+            $record['assignedFacultyName'] = $assignedFacultyName;
         }
         if ($idx >= 0) $state['modules'][$idx] = $record;
         else $state['modules'][] = $record;
@@ -2143,6 +2202,22 @@ if ($method === 'POST' && $uriPath === '/api/admin/assignments') {
         }
         $assignmentScope = ($cleanLessonId !== '' || ($body['assignmentScope'] ?? '') === 'chapter') ? 'chapter' : 'module';
 
+        $existingAsgn = $idx >= 0 ? $state['assignments'][$idx] : null;
+        $actorProfile = find_profile_by_uid($state, $auth['uid']);
+        $createdByUid = $existingAsgn['createdByUid'] ?? $auth['uid'];
+        $createdByName = $existingAsgn['createdByName'] ?? ($actorProfile['fullName'] ?? null);
+
+        $assignedFacultyUid = $existingAsgn['assignedFacultyUid'] ?? null;
+        $assignedFacultyName = $existingAsgn['assignedFacultyName'] ?? null;
+        if (array_key_exists('assignedFacultyUid', $body) && (($auth['role'] ?? '') === 'super_admin' || !$existingAsgn)) {
+            $resolved = resolve_staff_member($state, $body['assignedFacultyUid']);
+            $assignedFacultyUid = $resolved['uid'] ?? null;
+            $assignedFacultyName = $resolved['fullName'] ?? null;
+        } elseif (!$existingAsgn && $actorProfile) {
+            $assignedFacultyUid = $actorProfile['uid'];
+            $assignedFacultyName = $actorProfile['fullName'];
+        }
+
         $record = [
             'id' => $id,
             'title' => normalize_bounded_string($body['title'] ?? '', 1, 180, 'Assignment'),
@@ -2157,9 +2232,18 @@ if ($method === 'POST' && $uriPath === '/api/admin/assignments') {
             'assignedToAll' => !empty($body['assignedToAll']),
             'assignedStudentUids' => $assignedUids,
             'isPublished' => !empty($body['isPublished']),
+            'createdByUid' => $createdByUid,
+            'updatedByUid' => $auth['uid'],
             'createdAt' => $idx >= 0 ? ($state['assignments'][$idx]['createdAt'] ?? $now) : $now,
             'updatedAt' => $now,
         ];
+        if ($createdByName) {
+            $record['createdByName'] = $createdByName;
+        }
+        if ($assignedFacultyUid) {
+            $record['assignedFacultyUid'] = $assignedFacultyUid;
+            $record['assignedFacultyName'] = $assignedFacultyName;
+        }
         if ($cleanLessonId !== '') {
             $record['lessonId'] = $cleanLessonId;
         }
@@ -2925,6 +3009,286 @@ if ($method === 'DELETE' && preg_match('#^/api/super-admin/staff/([^/]+)$#', $ur
         $changed = true;
     }, true);
     send_json(200, ['ok' => true]);
+}
+
+if ($method === 'POST' && $uriPath === '/api/super-admin/students') {
+    $body = read_json_body();
+    $student = with_db(function (array &$state, bool &$changed) use ($body) {
+        $auth = require_auth_user($state, $changed);
+        require_super_admin_user($auth);
+        $email = normalize_email((string)($body['email'] ?? ''));
+        if (!preg_match('/^[^\s@]+@[^\s@]+\.[^\s@]+$/', $email)) {
+            send_error(400, 'Please enter a valid student email address.');
+        }
+        $password = is_string($body['password'] ?? null) ? $body['password'] : '';
+        if (strlen($password) < 6) {
+            send_error(400, 'Password must be at least 6 characters long.');
+        }
+        foreach ($state['users'] as $u) {
+            if (($u['email'] ?? '') === $email) {
+                send_error(409, 'An account with this email already exists.');
+            }
+        }
+        $allowedStatuses = ['Active', 'Completed', 'Suspended', 'Pending'];
+        $internshipStatus = in_array($body['internshipStatus'] ?? '', $allowedStatuses, true)
+            ? (string)$body['internshipStatus']
+            : 'Active';
+        $resolvedFaculty = resolve_staff_member($state, $body['assignedFacultyUid'] ?? null);
+        $rawYear = is_numeric($body['graduationYear'] ?? null) ? (int)round((float)$body['graduationYear']) : 2026;
+        $graduationYear = ($rawYear >= 2000 && $rawYear <= 2040) ? $rawYear : 2026;
+
+        $uid = make_safe_id('stu');
+        $now = now_iso();
+        $programId = is_string($body['programId'] ?? null) && trim($body['programId']) !== ''
+            ? substr(trim($body['programId']), 0, 120)
+            : DEFAULT_PROGRAM_ID;
+
+        $user = [
+            'uid' => $uid,
+            'email' => $email,
+            'role' => 'student',
+            'passwordHash' => password_hash($password, PASSWORD_DEFAULT),
+            'createdAt' => $now,
+        ];
+        $profile = [
+            'id' => $uid,
+            'uid' => $uid,
+            'fullName' => normalize_bounded_string($body['fullName'] ?? '', 2, 120, 'Intern Candidate'),
+            'email' => $email,
+            'phoneNumber' => normalize_bounded_string($body['phoneNumber'] ?? '', 5, 30, 'Not provided'),
+            'collegeName' => normalize_bounded_string($body['collegeName'] ?? '', 2, 160, 'Partner University'),
+            'degree' => normalize_bounded_string($body['degree'] ?? '', 2, 120, 'B.Tech / B.Sc'),
+            'graduationYear' => $graduationYear,
+            'role' => 'student',
+            'internshipStatus' => $internshipStatus,
+            'programId' => $programId,
+            'createdAt' => $now,
+            'updatedAt' => $now,
+        ];
+        if ($resolvedFaculty) {
+            $profile['assignedFacultyUid'] = $resolvedFaculty['uid'];
+            $profile['assignedFacultyName'] = $resolvedFaculty['fullName'];
+        }
+        $state['users'][] = $user;
+        $state['profiles'][] = $profile;
+        recalculate_leaderboard_entry($state, $uid);
+        $changed = true;
+        return $profile;
+    }, true);
+    send_json(201, ['student' => $student]);
+}
+
+if ($method === 'PUT' && preg_match('#^/api/super-admin/students/([^/]+)$#', $uriPath, $m)) {
+    $targetUid = urldecode($m[1]);
+    $body = read_json_body();
+    $student = with_db(function (array &$state, bool &$changed) use ($targetUid, $body) {
+        $auth = require_auth_user($state, $changed);
+        require_super_admin_user($auth);
+        $uIdx = -1;
+        foreach ($state['users'] as $i => $u) {
+            if (($u['uid'] ?? '') === $targetUid) {
+                $uIdx = $i;
+                break;
+            }
+        }
+        $pIdx = -1;
+        foreach ($state['profiles'] as $i => $p) {
+            if (($p['uid'] ?? '') === $targetUid) {
+                $pIdx = $i;
+                break;
+            }
+        }
+        if ($uIdx < 0 || $pIdx < 0) {
+            send_error(404, 'Student account not found.');
+        }
+        $user = $state['users'][$uIdx];
+        $profile = $state['profiles'][$pIdx];
+        if (($user['role'] ?? '') !== 'student') {
+            send_error(400, 'Target account is not a student.');
+        }
+
+        $nextEmail = $profile['email'];
+        if (is_string($body['email'] ?? null) && trim($body['email']) !== '') {
+            $normalized = normalize_email($body['email']);
+            if (!preg_match('/^[^\s@]+@[^\s@]+\.[^\s@]+$/', $normalized)) {
+                send_error(400, 'Please enter a valid email address.');
+            }
+            if ($normalized !== $user['email']) {
+                foreach ($state['users'] as $u) {
+                    if (($u['email'] ?? '') === $normalized) {
+                        send_error(409, 'Another account already uses this email address.');
+                    }
+                }
+            }
+            $nextEmail = $normalized;
+            $user['email'] = $normalized;
+        }
+
+        if (is_string($body['newPassword'] ?? null) && strlen($body['newPassword']) > 0) {
+            if (strlen($body['newPassword']) < 6) {
+                send_error(400, 'New password must be at least 6 characters long.');
+            }
+            $user['passwordHash'] = password_hash($body['newPassword'], PASSWORD_DEFAULT);
+        }
+
+        $allowedStatuses = ['Active', 'Completed', 'Suspended', 'Pending'];
+        $nextStatus = in_array($body['internshipStatus'] ?? '', $allowedStatuses, true)
+            ? (string)$body['internshipStatus']
+            : ($profile['internshipStatus'] ?? 'Active');
+
+        $rawYear = array_key_exists('graduationYear', $body) && is_numeric($body['graduationYear'])
+            ? (int)round((float)$body['graduationYear'])
+            : (int)($profile['graduationYear'] ?? 2026);
+        $graduationYear = ($rawYear >= 2000 && $rawYear <= 2040) ? $rawYear : (int)($profile['graduationYear'] ?? 2026);
+
+        $assignedFacultyUid = $profile['assignedFacultyUid'] ?? null;
+        $assignedFacultyName = $profile['assignedFacultyName'] ?? null;
+        if (array_key_exists('assignedFacultyUid', $body)) {
+            $resolved = resolve_staff_member($state, $body['assignedFacultyUid']);
+            $assignedFacultyUid = $resolved['uid'] ?? null;
+            $assignedFacultyName = $resolved['fullName'] ?? null;
+        }
+
+        $nextProfile = $profile;
+        $nextProfile['fullName'] = array_key_exists('fullName', $body)
+            ? normalize_bounded_string($body['fullName'], 2, 120, $profile['fullName'] ?? 'Intern Candidate')
+            : ($profile['fullName'] ?? 'Intern Candidate');
+        $nextProfile['email'] = $nextEmail;
+        $nextProfile['phoneNumber'] = array_key_exists('phoneNumber', $body)
+            ? normalize_bounded_string($body['phoneNumber'], 5, 30, 'Not provided')
+            : ($profile['phoneNumber'] ?? 'Not provided');
+        $nextProfile['collegeName'] = array_key_exists('collegeName', $body)
+            ? normalize_bounded_string($body['collegeName'], 2, 160, $profile['collegeName'] ?? 'Partner University')
+            : ($profile['collegeName'] ?? 'Partner University');
+        $nextProfile['degree'] = array_key_exists('degree', $body)
+            ? normalize_bounded_string($body['degree'], 2, 120, $profile['degree'] ?? 'B.Tech / B.Sc')
+            : ($profile['degree'] ?? 'B.Tech / B.Sc');
+        $nextProfile['graduationYear'] = $graduationYear;
+        $nextProfile['internshipStatus'] = $nextStatus;
+        $nextProfile['programId'] = is_string($body['programId'] ?? null) && trim($body['programId']) !== ''
+            ? substr(trim($body['programId']), 0, 120)
+            : ($profile['programId'] ?? DEFAULT_PROGRAM_ID);
+        $nextProfile['updatedAt'] = now_iso();
+
+        if ($assignedFacultyUid) {
+            $nextProfile['assignedFacultyUid'] = $assignedFacultyUid;
+            $nextProfile['assignedFacultyName'] = $assignedFacultyName;
+        } else {
+            unset($nextProfile['assignedFacultyUid'], $nextProfile['assignedFacultyName']);
+        }
+
+        $state['users'][$uIdx] = $user;
+        $state['profiles'][$pIdx] = $nextProfile;
+        recalculate_leaderboard_entry($state, $targetUid);
+        $changed = true;
+        return $nextProfile;
+    }, true);
+    send_json(200, ['student' => $student]);
+}
+
+if ($method === 'DELETE' && preg_match('#^/api/super-admin/students/([^/]+)$#', $uriPath, $m)) {
+    $targetUid = urldecode($m[1]);
+    with_db(function (array &$state, bool &$changed) use ($targetUid) {
+        $auth = require_auth_user($state, $changed);
+        require_super_admin_user($auth);
+        $targetUser = null;
+        foreach ($state['users'] as $u) {
+            if (($u['uid'] ?? '') === $targetUid) {
+                $targetUser = $u;
+                break;
+            }
+        }
+        if (!$targetUser || ($targetUser['role'] ?? '') !== 'student') {
+            send_error(404, 'Student account not found.');
+        }
+        if (!empty($targetUser['isDemo'])) {
+            send_error(400, 'Demo preview accounts cannot be deleted.');
+        }
+
+        $state['users'] = array_values(array_filter($state['users'], fn($u) => ($u['uid'] ?? '') !== $targetUid));
+        $state['profiles'] = array_values(array_filter($state['profiles'], fn($p) => ($p['uid'] ?? '') !== $targetUid));
+        $state['lessonProgress'] = array_values(array_filter($state['lessonProgress'], fn($lp) => ($lp['studentUid'] ?? '') !== $targetUid));
+        $state['lessonNotes'] = array_values(array_filter($state['lessonNotes'], fn($ln) => ($ln['studentUid'] ?? '') !== $targetUid));
+        $state['assignmentSubmissions'] = array_values(array_filter($state['assignmentSubmissions'], fn($s) => ($s['studentUid'] ?? '') !== $targetUid));
+        $state['projectSubmissions'] = array_values(array_filter($state['projectSubmissions'], fn($s) => ($s['studentUid'] ?? '') !== $targetUid));
+        $state['evaluations'] = array_values(array_filter($state['evaluations'], fn($e) => ($e['studentUid'] ?? '') !== $targetUid));
+        $state['quizAttempts'] = array_values(array_filter($state['quizAttempts'], fn($qa) => ($qa['studentUid'] ?? '') !== $targetUid));
+        $state['certificates'] = array_values(array_filter($state['certificates'], fn($c) => ($c['studentUid'] ?? '') !== $targetUid));
+        $state['leaderboard'] = array_values(array_filter($state['leaderboard'], fn($l) => ($l['studentUid'] ?? '') !== $targetUid));
+        foreach ($state['assignments'] as $idx => $a) {
+            if (is_array($a['assignedStudentUids'] ?? null) && in_array($targetUid, $a['assignedStudentUids'], true)) {
+                $state['assignments'][$idx]['assignedStudentUids'] = array_values(
+                    array_filter($a['assignedStudentUids'], fn($id) => $id !== $targetUid)
+                );
+            }
+        }
+        $changed = true;
+    }, true);
+    send_json(200, ['ok' => true]);
+}
+
+if ($method === 'PUT' && preg_match('#^/api/super-admin/modules/([^/]+)/faculty$#', $uriPath, $m)) {
+    $moduleId = urldecode($m[1]);
+    $body = read_json_body();
+    $module = with_db(function (array &$state, bool &$changed) use ($moduleId, $body) {
+        $auth = require_auth_user($state, $changed);
+        require_super_admin_user($auth);
+        $idx = -1;
+        foreach ($state['modules'] as $i => $mod) {
+            if (($mod['id'] ?? '') === $moduleId) {
+                $idx = $i;
+                break;
+            }
+        }
+        if ($idx < 0) {
+            send_error(404, 'Module not found.');
+        }
+        $resolved = resolve_staff_member($state, is_string($body['facultyUid'] ?? null) ? $body['facultyUid'] : '');
+        $next = $state['modules'][$idx];
+        $next['updatedAt'] = now_iso();
+        if ($resolved) {
+            $next['assignedFacultyUid'] = $resolved['uid'];
+            $next['assignedFacultyName'] = $resolved['fullName'];
+        } else {
+            unset($next['assignedFacultyUid'], $next['assignedFacultyName']);
+        }
+        $state['modules'][$idx] = $next;
+        $changed = true;
+        return $next;
+    }, true);
+    send_json(200, ['module' => $module]);
+}
+
+if ($method === 'PUT' && preg_match('#^/api/super-admin/assignments/([^/]+)/faculty$#', $uriPath, $m)) {
+    $assignmentId = urldecode($m[1]);
+    $body = read_json_body();
+    $assignment = with_db(function (array &$state, bool &$changed) use ($assignmentId, $body) {
+        $auth = require_auth_user($state, $changed);
+        require_super_admin_user($auth);
+        $idx = -1;
+        foreach ($state['assignments'] as $i => $asgn) {
+            if (($asgn['id'] ?? '') === $assignmentId) {
+                $idx = $i;
+                break;
+            }
+        }
+        if ($idx < 0) {
+            send_error(404, 'Assignment not found.');
+        }
+        $resolved = resolve_staff_member($state, is_string($body['facultyUid'] ?? null) ? $body['facultyUid'] : '');
+        $next = $state['assignments'][$idx];
+        $next['updatedAt'] = now_iso();
+        if ($resolved) {
+            $next['assignedFacultyUid'] = $resolved['uid'];
+            $next['assignedFacultyName'] = $resolved['fullName'];
+        } else {
+            unset($next['assignedFacultyUid'], $next['assignedFacultyName']);
+        }
+        $state['assignments'][$idx] = $next;
+        $changed = true;
+        return $next;
+    }, true);
+    send_json(200, ['assignment' => $assignment]);
 }
 
 send_error(404, 'API route not found');

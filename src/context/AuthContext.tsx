@@ -40,11 +40,17 @@ interface AuthContextValue {
   profile: UserProfile | null;
   authReady: boolean;
   isAdmin: boolean;
+  isSuperAdmin: boolean;
+  isFaculty: boolean;
   loadingAction: boolean;
   adminStatus: AdminSetupStatus;
   refreshAdminStatus: () => Promise<void>;
   registerStudent: (data: StudentRegistrationPayload) => Promise<void>;
-  loginWithEmail: (email: string, password: string, expectedRole?: UserRole) => Promise<void>;
+  loginWithEmail: (
+    email: string,
+    password: string,
+    expectedRole?: UserRole | 'staff'
+  ) => Promise<void>;
   loginAsDemo: (role: UserRole) => Promise<void>;
   setupFirstAdmin: (data: {
     fullName: string;
@@ -104,11 +110,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     registerSessionRecoveryHandler(async () => {
       if (
         currentUser?.uid === 'demo_student_01' ||
-        currentUser?.uid === 'demo_admin_01'
+        currentUser?.uid === 'demo_admin_01' ||
+        currentUser?.uid === 'demo_super_admin_01'
       ) {
         try {
           const role: UserRole =
-            currentUser.uid === 'demo_admin_01' ? 'admin' : 'student';
+            currentUser.uid === 'demo_super_admin_01'
+              ? 'super_admin'
+              : currentUser.uid === 'demo_admin_01'
+                ? 'admin'
+                : 'student';
           const res = await apiFetch<AuthResponsePayload>('/api/auth/demo-login', {
             method: 'POST',
             body: JSON.stringify({ role }),
@@ -152,7 +163,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const loginWithEmail = async (
     email: string,
     password: string,
-    expectedRole?: UserRole
+    expectedRole?: UserRole | 'staff'
   ) => {
     setLoadingAction(true);
     try {
@@ -215,7 +226,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (latest) setProfile(latest);
   };
 
-  const isAdmin = Boolean(currentUser?.role === 'admin' && profile?.role === 'admin');
+  const isSuperAdmin = Boolean(
+    currentUser?.role === 'super_admin' && profile?.role === 'super_admin'
+  );
+  const isFaculty = Boolean(
+    currentUser?.role === 'admin' && profile?.role === 'admin'
+  );
+  const isAdmin = isSuperAdmin || isFaculty;
 
   return (
     <AuthContext.Provider
@@ -224,6 +241,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         profile,
         authReady,
         isAdmin,
+        isSuperAdmin,
+        isFaculty,
         loadingAction,
         adminStatus,
         refreshAdminStatus,

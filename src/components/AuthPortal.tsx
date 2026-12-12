@@ -110,7 +110,7 @@ export function AuthPortal({ onOpenVerify }: AuthPortalProps) {
     }
   };
 
-  const handleDemoLogin = async (role: 'student' | 'admin') => {
+  const handleDemoLogin = async (role: 'student' | 'admin' | 'super_admin') => {
     setErrorMsg('');
     setSuccessMsg('');
     try {
@@ -128,11 +128,11 @@ export function AuthPortal({ onOpenVerify }: AuthPortalProps) {
     try {
       if (showFirstRunAdminSetup) {
         if (adminFullName.trim().length < 2) {
-          setErrorMsg('Please enter administrator full name.');
+          setErrorMsg('Please enter Super Admin full name.');
           return;
         }
         if (password.length < 8) {
-          setErrorMsg('Administrator password must be at least 8 characters long.');
+          setErrorMsg('Super Admin password must be at least 8 characters long.');
           return;
         }
         await setupFirstAdmin({
@@ -141,7 +141,7 @@ export function AuthPortal({ onOpenVerify }: AuthPortalProps) {
           password,
         });
       } else {
-        await loginWithEmail(email, password, 'admin');
+        await loginWithEmail(email, password, 'staff');
       }
     } catch (err) {
       setErrorMsg(formatAuthError(err));
@@ -463,8 +463,8 @@ export function AuthPortal({ onOpenVerify }: AuthPortalProps) {
                     : mode === 'student_register'
                     ? 'Create student account'
                     : showFirstRunAdminSetup
-                    ? 'First-run admin setup'
-                    : 'Administrator sign in'}
+                    ? 'First-run Super Admin setup'
+                    : 'Faculty & Admin sign in'}
                 </h2>
                 <p className="text-sm text-slate-500 mt-1.5 leading-relaxed">
                   {mode === 'student_login'
@@ -472,8 +472,8 @@ export function AuthPortal({ onOpenVerify }: AuthPortalProps) {
                     : mode === 'student_register'
                     ? 'Enroll in the 6-month Job-Ready Data Analyst internship cohort.'
                     : showFirstRunAdminSetup
-                    ? 'Create the primary administrator account to unlock cohort management and grading.'
-                    : 'Manage curriculum modules, submissions, evaluations, and credentials.'}
+                    ? 'Create the primary Super Admin account to manage faculty, programs, grading, and governance.'
+                    : 'Sign in with your Faculty or Super Admin credentials to teach, grade, and manage cohorts.'}
                 </p>
               </div>
 
@@ -510,7 +510,7 @@ export function AuthPortal({ onOpenVerify }: AuthPortalProps) {
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  Admin Login
+                  Faculty / Admin
                 </button>
               </div>
 
@@ -739,7 +739,7 @@ export function AuthPortal({ onOpenVerify }: AuthPortalProps) {
                   {showFirstRunAdminSetup && (
                     <div>
                       <label className="block text-xs font-semibold text-slate-700 mb-2">
-                        Administrator Full Name
+                        Super Admin Full Name
                       </label>
                       <input
                         type="text"
@@ -757,7 +757,7 @@ export function AuthPortal({ onOpenVerify }: AuthPortalProps) {
                       htmlFor="admin-email"
                       className="block text-xs font-semibold text-slate-700 mb-2"
                     >
-                      Admin email
+                      Faculty / Super Admin email
                     </label>
                     <div className="relative">
                       <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
@@ -767,7 +767,7 @@ export function AuthPortal({ onOpenVerify }: AuthPortalProps) {
                         required
                         value={email}
                         onChange={(e) => setEmail(e.target.value)}
-                        placeholder="admin@datacraft.academy"
+                        placeholder="faculty@datacraft.academy"
                         className="w-full pl-10 pr-4 py-3 text-sm bg-slate-50/90 border border-slate-200 rounded-xl text-slate-900 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:border-blue-600 focus:ring-4 focus:ring-blue-600/10 transition-all"
                       />
                     </div>
@@ -791,8 +791,8 @@ export function AuthPortal({ onOpenVerify }: AuthPortalProps) {
                         onChange={(e) => setPassword(e.target.value)}
                         placeholder={
                           showFirstRunAdminSetup
-                            ? 'Choose a strong administrator password'
-                            : 'Enter administrator password'
+                            ? 'Choose a strong Super Admin password'
+                            : 'Enter Faculty or Super Admin password'
                         }
                         className="w-full pl-10 pr-11 py-3 text-sm bg-slate-50/90 border border-slate-200 rounded-xl text-slate-900 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:border-blue-600 focus:ring-4 focus:ring-blue-600/10 transition-all"
                       />
@@ -826,7 +826,7 @@ export function AuthPortal({ onOpenVerify }: AuthPortalProps) {
 
                   {adminStatus.envAdminConfigured && (
                     <p className="text-[11px] text-slate-500">
-                      Sign in using your configured administrator email and environment passcode.
+                      Sign in using your configured Super Admin email and environment passcode, or a Faculty account.
                     </p>
                   )}
 
@@ -843,10 +843,10 @@ export function AuthPortal({ onOpenVerify }: AuthPortalProps) {
                     <span>
                       {loadingAction
                         ? showFirstRunAdminSetup
-                          ? 'Configuring Admin...'
+                          ? 'Configuring Super Admin...'
                           : 'Authenticating...'
                         : showFirstRunAdminSetup
-                        ? 'Create Admin Account'
+                        ? 'Create Super Admin Account'
                         : 'Sign in as Faculty / Admin'}
                     </span>
                     <ArrowRight className="w-4 h-4" />
@@ -860,30 +860,42 @@ export function AuthPortal({ onOpenVerify }: AuthPortalProps) {
                   Quick Preview · Instant Demo Sign In
                 </div>
                 <div
-                  className={`grid gap-2.5 ${
-                    adminStatus.demoAdminEnabled ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1'
+                  className={`grid gap-2 ${
+                    adminStatus.demoAdminEnabled ? 'grid-cols-1 sm:grid-cols-3' : 'grid-cols-1'
                   }`}
                 >
                   <button
                     type="button"
                     disabled={loadingAction}
                     onClick={() => handleDemoLogin('student')}
-                    className="cursor-pointer inline-flex items-center justify-center gap-2 py-2.5 px-3 text-xs font-semibold text-emerald-900 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-xl transition-colors disabled:opacity-60 whitespace-nowrap"
+                    className="cursor-pointer inline-flex items-center justify-center gap-1.5 py-2.5 px-3 text-xs font-semibold text-emerald-900 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-xl transition-colors disabled:opacity-60 whitespace-nowrap"
                   >
                     <GraduationCap className="w-4 h-4 text-emerald-600 shrink-0" />
                     Demo Student
                   </button>
 
                   {adminStatus.demoAdminEnabled && (
-                    <button
-                      type="button"
-                      disabled={loadingAction}
-                      onClick={() => handleDemoLogin('admin')}
-                      className="cursor-pointer inline-flex items-center justify-center gap-2 py-2.5 px-3 text-xs font-semibold text-blue-900 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-xl transition-colors disabled:opacity-60 whitespace-nowrap"
-                    >
-                      <Shield className="w-4 h-4 text-blue-600 shrink-0" />
-                      Demo Admin
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        disabled={loadingAction}
+                        onClick={() => handleDemoLogin('admin')}
+                        className="cursor-pointer inline-flex items-center justify-center gap-1.5 py-2.5 px-3 text-xs font-semibold text-blue-900 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-xl transition-colors disabled:opacity-60 whitespace-nowrap"
+                      >
+                        <Shield className="w-4 h-4 text-blue-600 shrink-0" />
+                        Demo Faculty
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={loadingAction}
+                        onClick={() => handleDemoLogin('super_admin')}
+                        className="cursor-pointer inline-flex items-center justify-center gap-1.5 py-2.5 px-3 text-xs font-semibold text-violet-900 bg-violet-50 hover:bg-violet-100 border border-violet-200 rounded-xl transition-colors disabled:opacity-60 whitespace-nowrap"
+                      >
+                        <ShieldPlus className="w-4 h-4 text-violet-600 shrink-0" />
+                        Demo Super Admin
+                      </button>
+                    </>
                   )}
                 </div>
               </div>

@@ -6,6 +6,7 @@ import type {
   Assignment,
   AssignmentFile,
   AssignmentSubmission,
+  AssignmentSubmissionEvent,
   Certificate,
   Evaluation,
   InternshipProgram,
@@ -23,6 +24,7 @@ import type {
   UserProfile,
   UserRole,
 } from '../src/types/portal.ts';
+import { isStaffRole } from '../src/types/portal.ts';
 import { sanitizeRichTextHtml } from '../src/lib/richTextSanitizer.ts';
 import {
   DEFAULT_PROGRAM_ID,
@@ -231,8 +233,18 @@ export async function verifySessionToken(token: string): Promise<SessionPayload 
       const demoAdmin = ensureDemoAdminAccount(db);
       if (demoAdmin.changed) await persistDb(db);
       user = demoAdmin.user;
+    } else if (!user && parsed.uid === 'demo_super_admin_01' && parsed.role === 'super_admin') {
+      const demoSuper = ensureDemoSuperAdminAccount(db);
+      if (demoSuper.changed) await persistDb(db);
+      user = demoSuper.user;
     }
     if (!user || user.role !== parsed.role) return null;
+    if (isStaffRole(user.role)) {
+      const profile = db.profiles.find((p) => p.uid === user!.uid);
+      if (profile && profile.internshipStatus === 'Suspended') {
+        return null;
+      }
+    }
     return parsed;
   } catch {
     return null;
@@ -354,13 +366,17 @@ function getDb(): PortalDbState {
   if (cachedDb) return cachedDb;
 
   const state = readFileDbState() ?? emptyDbState();
-  if (
+  const needsSeed =
     !state.meta.curriculumSeeded ||
     state.meta.version < CURRENT_SEED_VERSION ||
     state.programs.length === 0 ||
-    state.modules.length === 0
-  ) {
+    state.modules.length === 0;
+
+  if (needsSeed) {
     applySeedCurriculumToState(state, 'system_admin');
+  }
+  const promotedLegacy = promoteLegacyAdminIfNeeded(state);
+  if (needsSeed || promotedLegacy) {
     persistDbToFile(state);
   }
   cachedDb = state;
@@ -391,9 +407,10 @@ export async function initializePortalStore(): Promise<void> {
       if (needsSeed) {
         applySeedCurriculumToState(initialState, 'system_admin');
       }
+      const promotedLegacy = promoteLegacyAdminIfNeeded(initialState);
 
       cachedDb = initialState;
-      if (!pgState || needsSeed) {
+      if (!pgState || needsSeed || promotedLegacy) {
         await persistDb(initialState);
       }
       return;
@@ -508,13 +525,32 @@ function recalculateLeaderboardEntry(state: PortalDbState, studentUid: string): 
 
 // --- Auth & Admin Setup ---
 
+function promoteLegacyAdminIfNeeded(db: PortalDbState): boolean {
+  const hasRealSuperAdmin = db.users.some((u) => u.role === 'super_admin' && !u.isDemo);
+  if (hasRealSuperAdmin) return false;
+  const legacyAdmin = db.users.find(
+    (u) => u.role === 'admin' && !u.isDemo && !u.uid.startsWith('faculty_')
+  );
+  if (!legacyAdmin) return false;
+  legacyAdmin.role = 'super_admin';
+  const prof = db.profiles.find((p) => p.uid === legacyAdmin.uid);
+  if (prof) {
+    prof.role = 'super_admin';
+    if (!prof.degree || prof.degree === 'Program Director') {
+      prof.degree = 'Super Administrator';
+    }
+    prof.updatedAt = nowIso();
+  }
+  return true;
+}
+
 export function getAuthSetupStatus(): {
   adminClaimed: boolean;
   envAdminConfigured: boolean;
   demoAdminEnabled: boolean;
 } {
   const db = getDb();
-  const adminClaimed = db.users.some((u) => u.role === 'admin' && !u.isDemo);
+  const adminClaimed = db.users.some((u) => isStaffRole(u.role) && !u.isDemo);
   const envAdminConfigured = Boolean(
     process.env.ADMIN_PASSCODE && process.env.ADMIN_PASSCODE.trim().length >= 6
   );
@@ -532,14 +568,14 @@ export async function setupFirstAdmin(params: {
   password: string;
 }): Promise<{ token: string; user: { uid: string; email: string; role: UserRole }; profile: UserProfile }> {
   const db = getDb();
-  if (db.users.some((u) => u.role === 'admin' && !u.isDemo)) {
-    throw Object.assign(new Error('Administrator account has already been configured. Please sign in.'), {
+  if (db.users.some((u) => isStaffRole(u.role) && !u.isDemo)) {
+    throw Object.assign(new Error('Super Admin account has already been configured. Please sign in.'), {
       statusCode: 403,
     });
   }
   if (process.env.ADMIN_PASSCODE && process.env.ADMIN_PASSCODE.trim().length >= 6) {
     throw Object.assign(
-      new Error('Administrator access is managed by environment passcode. Use Admin Login to sign in.'),
+      new Error('Administrator access is managed by environment passcode. Use Staff Login to sign in.'),
       { statusCode: 403 }
     );
   }
@@ -551,7 +587,7 @@ export async function setupFirstAdmin(params: {
     });
   }
   if (typeof params.password !== 'string' || params.password.length < 8) {
-    throw Object.assign(new Error('Administrator password must be at least 8 characters long.'), {
+    throw Object.assign(new Error('Super Admin password must be at least 8 characters long.'), {
       statusCode: 400,
     });
   }
@@ -561,14 +597,14 @@ export async function setupFirstAdmin(params: {
     });
   }
 
-  const uid = makeSafeId('admin');
+  const uid = makeSafeId('superadmin');
   const now = nowIso();
-  const fullName = normalizeBoundedString(params.fullName, 2, 120, 'Program Administrator');
+  const fullName = normalizeBoundedString(params.fullName, 2, 120, 'Super Administrator');
 
   const user: StoredUser = {
     uid,
     email,
-    role: 'admin',
+    role: 'super_admin',
     passwordHash: hashPassword(params.password),
     createdAt: now,
   };
@@ -579,9 +615,9 @@ export async function setupFirstAdmin(params: {
     email,
     phoneNumber: 'Not provided',
     collegeName: 'DataCraft Analytics Academy',
-    degree: 'Program Director',
+    degree: 'Super Administrator',
     graduationYear: 2026,
-    role: 'admin',
+    role: 'super_admin',
     internshipStatus: 'Active',
     programId: DEFAULT_PROGRAM_ID,
     createdAt: now,
@@ -670,51 +706,60 @@ export async function registerStudentAccount(params: {
 export async function loginWithCredentials(params: {
   email: string;
   password: string;
-  expectedRole?: UserRole;
+  expectedRole?: UserRole | 'staff';
 }): Promise<{ token: string; user: { uid: string; email: string; role: UserRole }; profile: UserProfile }> {
   const db = getDb();
+  const migrated = promoteLegacyAdminIfNeeded(db);
+  if (migrated) {
+    await persistDb(db);
+  }
   const email = normalizeEmail(params.email);
   const password = typeof params.password === 'string' ? params.password : '';
   if (!email || !password) {
     throw Object.assign(new Error('Email and password are required.'), { statusCode: 400 });
   }
 
-  // Optional environment-configured admin login
+  // Optional environment-configured Super Admin login
   const envPasscode = process.env.ADMIN_PASSCODE?.trim();
   const envAdminEmail = process.env.ADMIN_EMAIL ? normalizeEmail(process.env.ADMIN_EMAIL) : '';
+  const expectsStaff =
+    params.expectedRole === 'admin' ||
+    params.expectedRole === 'super_admin' ||
+    params.expectedRole === 'staff';
+
   if (
-    params.expectedRole === 'admin' &&
+    expectsStaff &&
     envPasscode &&
     envPasscode.length >= 6 &&
     timingSafeStringEqual(password, envPasscode) &&
     (!envAdminEmail || email === envAdminEmail)
   ) {
     let user = db.users.find((u) => u.email === email);
-    if (user && user.role !== 'admin') {
+    if (user && !isStaffRole(user.role)) {
       throw Object.assign(new Error('This email belongs to a student account.'), {
         statusCode: 403,
       });
     }
     if (!user) {
-      const uid = makeSafeId('admin');
+      const uid = makeSafeId('superadmin');
       const now = nowIso();
       user = {
         uid,
         email,
-        role: 'admin',
+        role: 'super_admin',
         passwordHash: hashPassword(envPasscode),
         createdAt: now,
       };
       const profile: UserProfile = {
         id: uid,
         uid,
-        fullName: 'Program Administrator',
+        fullName: 'Super Administrator',
         email,
         phoneNumber: 'Not provided',
         collegeName: 'DataCraft Analytics Academy',
-        degree: 'Program Director',
+        degree: 'Super Administrator',
         graduationYear: 2026,
-        role: 'admin',
+        role: 'super_admin',
         internshipStatus: 'Active',
         programId: DEFAULT_PROGRAM_ID,
         createdAt: now,
@@ -728,6 +773,12 @@ export async function loginWithCredentials(params: {
     if (!profile) {
       throw Object.assign(new Error('Administrator profile missing.'), { statusCode: 500 });
     }
+    if (profile.internshipStatus === 'Suspended') {
+      throw Object.assign(
+        new Error('This account has been suspended. Contact a Super Admin.'),
+        { statusCode: 403 }
+      );
+    }
     return {
       token: signSessionToken(user),
       user: { uid: user.uid, email: user.email, role: user.role },
@@ -740,20 +791,39 @@ export async function loginWithCredentials(params: {
     throw Object.assign(new Error('Invalid email or password.'), { statusCode: 401 });
   }
 
-  if (params.expectedRole && user.role !== params.expectedRole) {
-    throw Object.assign(
-      new Error(
-        params.expectedRole === 'admin'
-          ? 'This account does not have administrator privileges. Please use Student Sign In.'
-          : 'This account is an administrator account. Please use the Admin Login tab.'
-      ),
-      { statusCode: 403 }
-    );
+  if (params.expectedRole) {
+    if (params.expectedRole === 'student' && user.role !== 'student') {
+      throw Object.assign(
+        new Error('This account is a Faculty / Admin account. Please use the Faculty / Admin tab.'),
+        { statusCode: 403 }
+      );
+    }
+    if (
+      (params.expectedRole === 'staff' || params.expectedRole === 'admin') &&
+      !isStaffRole(user.role)
+    ) {
+      throw Object.assign(
+        new Error('This account does not have Faculty or Super Admin privileges. Please use Student Sign In.'),
+        { statusCode: 403 }
+      );
+    }
+    if (params.expectedRole === 'super_admin' && user.role !== 'super_admin') {
+      throw Object.assign(
+        new Error('This account does not have Super Admin privileges.'),
+        { statusCode: 403 }
+      );
+    }
   }
 
   const profile = db.profiles.find((p) => p.uid === user.uid);
   if (!profile) {
     throw Object.assign(new Error('Account profile not found.'), { statusCode: 404 });
+  }
+  if (isStaffRole(user.role) && profile.internshipStatus === 'Suspended') {
+    throw Object.assign(
+      new Error('This faculty/admin account is suspended. Please contact a Super Admin.'),
+      { statusCode: 403 }
+    );
   }
 
   return {
@@ -837,7 +907,7 @@ function ensureDemoAdminAccount(db: PortalDbState): {
   changed: boolean;
 } {
   const adminUid = 'demo_admin_01';
-  const adminEmail = 'demo.admin@datacraft.academy';
+  const adminEmail = 'demo.faculty@datacraft.academy';
   const now = nowIso();
   let changed = false;
 
@@ -860,11 +930,11 @@ function ensureDemoAdminAccount(db: PortalDbState): {
     adminProfile = {
       id: adminUid,
       uid: adminUid,
-      fullName: 'Program Director (Demo)',
+      fullName: 'Analytics Faculty (Demo)',
       email: adminEmail,
       phoneNumber: 'Not provided',
       collegeName: 'DataCraft Analytics Academy',
-      degree: 'Program Administrator',
+      degree: 'Lead Analytics Faculty',
       graduationYear: 2026,
       role: 'admin',
       internshipStatus: 'Active',
@@ -879,12 +949,60 @@ function ensureDemoAdminAccount(db: PortalDbState): {
   return { user: adminUser, profile: adminProfile, changed };
 }
 
+function ensureDemoSuperAdminAccount(db: PortalDbState): {
+  user: StoredUser;
+  profile: UserProfile;
+  changed: boolean;
+} {
+  const superUid = 'demo_super_admin_01';
+  const superEmail = 'demo.superadmin@datacraft.academy';
+  const now = nowIso();
+  let changed = false;
+
+  let superUser = db.users.find((u) => u.uid === superUid);
+  if (!superUser) {
+    superUser = {
+      uid: superUid,
+      email: superEmail,
+      role: 'super_admin',
+      passwordHash: hashPassword(crypto.randomBytes(24).toString('hex')),
+      isDemo: true,
+      createdAt: now,
+    };
+    db.users.push(superUser);
+    changed = true;
+  }
+
+  let superProfile = db.profiles.find((p) => p.uid === superUid);
+  if (!superProfile) {
+    superProfile = {
+      id: superUid,
+      uid: superUid,
+      fullName: 'Program Director (Super Admin)',
+      email: superEmail,
+      phoneNumber: 'Not provided',
+      collegeName: 'DataCraft Analytics Academy',
+      degree: 'Super Administrator',
+      graduationYear: 2026,
+      role: 'super_admin',
+      internshipStatus: 'Active',
+      programId: DEFAULT_PROGRAM_ID,
+      createdAt: now,
+      updatedAt: now,
+    };
+    db.profiles.push(superProfile);
+    changed = true;
+  }
+
+  return { user: superUser, profile: superProfile, changed };
+}
+
 export async function loginAsDemoRole(role: UserRole): Promise<{
   token: string;
   user: { uid: string; email: string; role: UserRole };
   profile: UserProfile;
 }> {
-  if (role !== 'student' && role !== 'admin') {
+  if (role !== 'student' && role !== 'admin' && role !== 'super_admin') {
     throw Object.assign(new Error('Invalid demo role requested.'), { statusCode: 400 });
   }
 
@@ -909,6 +1027,22 @@ export async function loginAsDemoRole(role: UserRole): Promise<{
         role: demoStudent.user.role,
       },
       profile: demoStudent.profile,
+    };
+  }
+
+  if (role === 'super_admin') {
+    const demoSuper = ensureDemoSuperAdminAccount(db);
+    if (demoStudent.changed || demoSuper.changed) {
+      await persistDb(db);
+    }
+    return {
+      token: signSessionToken(demoSuper.user),
+      user: {
+        uid: demoSuper.user.uid,
+        email: demoSuper.user.email,
+        role: demoSuper.user.role,
+      },
+      profile: demoSuper.profile,
     };
   }
 
@@ -1262,21 +1396,64 @@ export async function submitAssignmentWork(params: {
   const id = `${assignment.id}_${params.studentUid}`;
   const now = nowIso();
   const existingIdx = db.assignmentSubmissions.findIndex((s) => s.id === id);
+  const existingSub = existingIdx >= 0 ? db.assignmentSubmissions[existingIdx] : undefined;
 
+  const priorHistory: AssignmentSubmissionEvent[] = existingSub
+    ? Array.isArray(existingSub.submissionHistory) && existingSub.submissionHistory.length > 0
+      ? [...existingSub.submissionHistory]
+      : [
+          {
+            id: makeSafeId('hist'),
+            status: existingSub.status,
+            fileName: existingSub.fileName || '',
+            fileUrl: existingSub.fileUrl || '',
+            fileType: existingSub.fileType || '',
+            fileSize: Number(existingSub.fileSize) || 0,
+            notes: existingSub.notes || '',
+            timestamp: String(existingSub.updatedAt || existingSub.submittedAt || now),
+            eventType: existingSub.status === 'In Progress' ? 'draft' : 'submitted',
+            actorUid: existingSub.studentUid,
+          },
+        ]
+    : [];
+
+  const cleanFileName = normalizeBoundedString(params.fileName, 0, 200, '');
   const safeFileUrl = sanitizeSafeUrl(params.fileUrl);
+  const cleanFileType = normalizeBoundedString(params.fileType, 0, 80, '');
+  const cleanFileSize = Math.max(0, Number(params.fileSize) || 0);
+  const cleanNotes = normalizeBoundedString(params.notes, 0, 2000, '');
+
+  const newEvent: AssignmentSubmissionEvent = {
+    id: makeSafeId('hist'),
+    status: safeStatus,
+    fileName: cleanFileName,
+    fileUrl: safeFileUrl,
+    fileType: cleanFileType,
+    fileSize: cleanFileSize,
+    notes: cleanNotes,
+    timestamp: now,
+    eventType: safeStatus === 'In Progress' ? 'draft' : 'submitted',
+    actorUid: params.studentUid,
+  };
+
   const record: AssignmentSubmission = {
     id,
     assignmentId: assignment.id,
     studentUid: params.studentUid,
     studentName: normalizeBoundedString(params.studentName, 2, 120, 'Intern Candidate'),
     status: safeStatus,
-    fileName: normalizeBoundedString(params.fileName, 0, 200, ''),
+    fileName: cleanFileName,
     fileUrl: safeFileUrl,
-    fileType: normalizeBoundedString(params.fileType, 0, 80, ''),
-    fileSize: Math.max(0, Number(params.fileSize) || 0),
-    notes: normalizeBoundedString(params.notes, 0, 2000, ''),
-    submittedAt: existingIdx >= 0 ? db.assignmentSubmissions[existingIdx].submittedAt || now : now,
+    fileType: cleanFileType,
+    fileSize: cleanFileSize,
+    notes: cleanNotes,
+    submittedAt: existingSub?.submittedAt || (safeStatus === 'Submitted' ? now : now),
+    completedAt:
+      safeStatus === 'Submitted'
+        ? now
+        : existingSub?.completedAt,
     updatedAt: now,
+    submissionHistory: [...priorHistory, newEvent].slice(-50),
   };
 
   if (existingIdx >= 0) {
@@ -1452,6 +1629,14 @@ export async function saveModule(
   const id = existingId || makeSafeId('mod');
   const now = nowIso();
   const idx = db.modules.findIndex((m) => m.id === id);
+  const existingMod = idx >= 0 ? db.modules[idx] : undefined;
+  const facultyCompleted =
+    mod.facultyCompleted !== undefined
+      ? Boolean(mod.facultyCompleted)
+      : Boolean(existingMod?.facultyCompleted);
+  const facultyCompletedAt = facultyCompleted
+    ? mod.facultyCompletedAt || existingMod?.facultyCompletedAt || now
+    : undefined;
   const record: SyllabusModule = {
     id,
     programId: mod.programId || DEFAULT_PROGRAM_ID,
@@ -1464,6 +1649,8 @@ export async function saveModule(
     practicalExercise: normalizeBoundedString(mod.practicalExercise, 0, 2500, ''),
     orderIndex: Number(mod.orderIndex) || 1,
     isPublished: Boolean(mod.isPublished),
+    facultyCompleted,
+    ...(facultyCompletedAt ? { facultyCompletedAt } : {}),
     createdAt: idx >= 0 ? db.modules[idx].createdAt : now,
     updatedAt: now,
   };
@@ -1549,12 +1736,21 @@ export async function saveAssignment(
   const id = existingId || makeSafeId('asgn');
   const now = nowIso();
   const idx = db.assignments.findIndex((a) => a.id === id);
+  const cleanLessonId = normalizeBoundedString(asgn.lessonId, 0, 120, '');
+  const matchedLesson = cleanLessonId
+    ? db.lessons.find((l) => l.id === cleanLessonId)
+    : undefined;
+  const assignmentScope: 'module' | 'chapter' =
+    cleanLessonId || asgn.assignmentScope === 'chapter' ? 'chapter' : 'module';
   const record: Assignment = {
     id,
     title: normalizeBoundedString(asgn.title, 1, 180, 'Assignment'),
     instructions: normalizeBoundedString(asgn.instructions, 0, 6000, ''),
     moduleId: asgn.moduleId,
     weekNumber: Number(asgn.weekNumber) || 1,
+    assignmentScope,
+    lessonId: cleanLessonId || undefined,
+    lessonTitle: matchedLesson?.title || normalizeBoundedString(asgn.lessonTitle, 0, 180, '') || undefined,
     dueDate: normalizeBoundedString(asgn.dueDate, 0, 40, ''),
     maxMarks: Number(asgn.maxMarks) || 100,
     tasks: Array.isArray(asgn.tasks)
@@ -1641,10 +1837,50 @@ export async function adminEvaluateSubmission(params: {
   if (evalRecord.targetType === 'assignment') {
     const subIdx = db.assignmentSubmissions.findIndex((s) => s.id === params.submissionId);
     if (subIdx >= 0) {
-      db.assignmentSubmissions[subIdx] = {
-        ...db.assignmentSubmissions[subIdx],
+      const existingSub = db.assignmentSubmissions[subIdx];
+      const priorHistory: AssignmentSubmissionEvent[] =
+        Array.isArray(existingSub.submissionHistory) && existingSub.submissionHistory.length > 0
+          ? [...existingSub.submissionHistory]
+          : [
+              {
+                id: makeSafeId('hist'),
+                status: existingSub.status,
+                fileName: existingSub.fileName || '',
+                fileUrl: existingSub.fileUrl || '',
+                fileType: existingSub.fileType || '',
+                fileSize: Number(existingSub.fileSize) || 0,
+                notes: existingSub.notes || '',
+                timestamp: String(existingSub.updatedAt || existingSub.submittedAt || now),
+                eventType: existingSub.status === 'In Progress' ? 'draft' : 'submitted',
+                actorUid: existingSub.studentUid,
+              },
+            ];
+
+      const evalEvent: AssignmentSubmissionEvent = {
+        id: makeSafeId('hist'),
         status: decision,
+        fileName: existingSub.fileName || '',
+        fileUrl: existingSub.fileUrl || '',
+        fileType: existingSub.fileType || '',
+        fileSize: Number(existingSub.fileSize) || 0,
+        notes: existingSub.notes || '',
+        timestamp: now,
+        eventType: decision === 'Evaluated' ? 'evaluated' : 'resubmission_requested',
+        marks,
+        maxMarks,
+        feedback: evalRecord.feedback,
+        actorUid: params.evaluatorUid,
+      };
+
+      db.assignmentSubmissions[subIdx] = {
+        ...existingSub,
+        status: decision,
+        completedAt:
+          decision === 'Evaluated'
+            ? existingSub.completedAt || String(existingSub.submittedAt || now)
+            : existingSub.completedAt,
         updatedAt: now,
+        submissionHistory: [...priorHistory, evalEvent].slice(-50),
       };
     }
     recalculateLeaderboardEntry(db, params.studentUid);
@@ -1883,6 +2119,74 @@ export async function updateCertificateStatus(
   await persistDb(db);
 }
 
+export async function updateCertificateDetails(
+  certificateId: string,
+  updates: Partial<{
+    studentName: string;
+    internshipTitle: string;
+    duration: string;
+    completionDate: string;
+    organizationName: string;
+    authorizedSignatory: string;
+    verificationUrl: string;
+    status: 'Issued' | 'Revoked';
+  }>
+): Promise<Certificate> {
+  const db = getDb();
+  const idx = db.certificates.findIndex(
+    (c) => c.certificateId === certificateId || c.id === certificateId
+  );
+  if (idx < 0) {
+    throw Object.assign(new Error('Certificate not found.'), { statusCode: 404 });
+  }
+  const existing = db.certificates[idx];
+  const updated: Certificate = {
+    ...existing,
+    studentName:
+      updates.studentName !== undefined
+        ? normalizeBoundedString(updates.studentName, 1, 120, existing.studentName)
+        : existing.studentName,
+    internshipTitle:
+      updates.internshipTitle !== undefined
+        ? normalizeBoundedString(updates.internshipTitle, 1, 180, existing.internshipTitle)
+        : existing.internshipTitle,
+    duration:
+      updates.duration !== undefined
+        ? normalizeBoundedString(updates.duration, 1, 80, existing.duration)
+        : existing.duration,
+    completionDate:
+      updates.completionDate !== undefined
+        ? normalizeBoundedString(updates.completionDate, 1, 40, existing.completionDate)
+        : existing.completionDate,
+    organizationName:
+      updates.organizationName !== undefined
+        ? normalizeBoundedString(updates.organizationName, 1, 160, existing.organizationName)
+        : existing.organizationName,
+    authorizedSignatory:
+      updates.authorizedSignatory !== undefined
+        ? normalizeBoundedString(
+            updates.authorizedSignatory,
+            1,
+            160,
+            existing.authorizedSignatory
+          )
+        : existing.authorizedSignatory,
+    verificationUrl:
+      updates.verificationUrl !== undefined && updates.verificationUrl.trim()
+        ? sanitizeSafeUrl(updates.verificationUrl)
+        : existing.verificationUrl,
+    status:
+      updates.status !== undefined
+        ? updates.status === 'Revoked'
+          ? 'Revoked'
+          : 'Issued'
+        : existing.status,
+  };
+  db.certificates[idx] = updated;
+  await persistDb(db);
+  return updated;
+}
+
 export async function syncCurriculumFromAdmin(
   adminUid: string
 ): Promise<{ seeded: boolean; message: string }> {
@@ -1893,4 +2197,284 @@ export async function syncCurriculumFromAdmin(
     seeded: true,
     message: `Synchronized ${bundle.programs.length} programs, ${bundle.modules.length} modules, ${bundle.lessons.length} lessons, ${bundle.assignments.length} assignments, ${bundle.projects.length} real-world projects, and ${bundle.quizzes.length} assessments.`,
   };
+}
+
+// --- Super Admin Team (Faculty & Admin) Management ---
+
+export interface StaffAccountSummary {
+  uid: string;
+  fullName: string;
+  email: string;
+  role: 'admin' | 'super_admin';
+  degree: string;
+  phoneNumber: string;
+  internshipStatus: UserProfile['internshipStatus'];
+  isDemo: boolean;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export function listStaffAccounts(): StaffAccountSummary[] {
+  const db = getDb();
+  const userMap = new Map(db.users.map((u) => [u.uid, u]));
+  return db.profiles
+    .filter((p) => p.role === 'admin' || p.role === 'super_admin')
+    .map((p) => {
+      const user = userMap.get(p.uid);
+      return {
+        uid: p.uid,
+        fullName: p.fullName,
+        email: p.email,
+        role: (p.role === 'super_admin' ? 'super_admin' : 'admin') as 'admin' | 'super_admin',
+        degree: p.degree || (p.role === 'super_admin' ? 'Super Administrator' : 'Analytics Faculty'),
+        phoneNumber: p.phoneNumber || 'Not provided',
+        internshipStatus: p.internshipStatus || 'Active',
+        isDemo: Boolean(user?.isDemo),
+        createdAt: p.createdAt,
+        updatedAt: p.updatedAt,
+      };
+    })
+    .sort((a, b) => {
+      if (a.role !== b.role) return a.role === 'super_admin' ? -1 : 1;
+      return a.fullName.localeCompare(b.fullName);
+    });
+}
+
+export async function createStaffAccount(params: {
+  fullName: string;
+  email: string;
+  password: string;
+  role: 'admin' | 'super_admin';
+  title?: string;
+  phoneNumber?: string;
+}): Promise<StaffAccountSummary> {
+  const db = getDb();
+  const email = normalizeEmail(params.email || '');
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    throw Object.assign(new Error('Please provide a valid email address.'), { statusCode: 400 });
+  }
+  if (typeof params.password !== 'string' || params.password.length < 8) {
+    throw Object.assign(new Error('Password must be at least 8 characters long.'), {
+      statusCode: 400,
+    });
+  }
+  if (db.users.some((u) => u.email === email)) {
+    throw Object.assign(new Error('An account with this email already exists.'), {
+      statusCode: 409,
+    });
+  }
+
+  const nextRole: 'admin' | 'super_admin' =
+    params.role === 'super_admin' ? 'super_admin' : 'admin';
+  const uid = makeSafeId(nextRole === 'super_admin' ? 'superadmin' : 'faculty');
+  const now = nowIso();
+  const fullName = normalizeBoundedString(
+    params.fullName,
+    2,
+    120,
+    nextRole === 'super_admin' ? 'Super Administrator' : 'Analytics Faculty'
+  );
+  const degree = normalizeBoundedString(
+    params.title,
+    2,
+    120,
+    nextRole === 'super_admin' ? 'Super Administrator' : 'Analytics Faculty'
+  );
+  const phoneNumber = normalizeBoundedString(params.phoneNumber, 5, 30, 'Not provided');
+
+  const user: StoredUser = {
+    uid,
+    email,
+    role: nextRole,
+    passwordHash: hashPassword(params.password),
+    createdAt: now,
+  };
+  const profile: UserProfile = {
+    id: uid,
+    uid,
+    fullName,
+    email,
+    phoneNumber,
+    collegeName: 'DataCraft Analytics Academy',
+    degree,
+    graduationYear: 2026,
+    role: nextRole,
+    internshipStatus: 'Active',
+    programId: DEFAULT_PROGRAM_ID,
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  db.users.push(user);
+  db.profiles.push(profile);
+  await persistDb(db);
+
+  return {
+    uid,
+    fullName,
+    email,
+    role: nextRole,
+    degree,
+    phoneNumber,
+    internshipStatus: 'Active',
+    isDemo: false,
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+export async function updateStaffAccount(
+  targetUid: string,
+  actorUid: string,
+  updates: {
+    fullName?: string;
+    role?: 'admin' | 'super_admin';
+    title?: string;
+    phoneNumber?: string;
+    internshipStatus?: 'Active' | 'Suspended';
+    newPassword?: string;
+  }
+): Promise<StaffAccountSummary> {
+  const db = getDb();
+  const uIdx = db.users.findIndex((u) => u.uid === targetUid);
+  const pIdx = db.profiles.findIndex((p) => p.uid === targetUid);
+  if (uIdx < 0 || pIdx < 0) {
+    throw Object.assign(new Error('Faculty or Admin account not found.'), { statusCode: 404 });
+  }
+  const user = db.users[uIdx];
+  const profile = db.profiles[pIdx];
+  if (!isStaffRole(user.role)) {
+    throw Object.assign(new Error('Target account is not a Faculty or Admin user.'), {
+      statusCode: 400,
+    });
+  }
+
+  const nextRole: 'admin' | 'super_admin' =
+    updates.role === 'super_admin'
+      ? 'super_admin'
+      : updates.role === 'admin'
+        ? 'admin'
+        : user.role === 'super_admin'
+          ? 'super_admin'
+          : 'admin';
+
+  const nextStatus: UserProfile['internshipStatus'] =
+    updates.internshipStatus === 'Suspended'
+      ? 'Suspended'
+      : updates.internshipStatus === 'Active'
+        ? 'Active'
+        : profile.internshipStatus;
+
+  if (targetUid === actorUid && nextRole !== 'super_admin') {
+    throw Object.assign(new Error('You cannot demote your own Super Admin role.'), {
+      statusCode: 400,
+    });
+  }
+  if (targetUid === actorUid && nextStatus === 'Suspended') {
+    throw Object.assign(new Error('You cannot suspend your own active account.'), {
+      statusCode: 400,
+    });
+  }
+
+  const activeRealSupersAfter = db.users.filter((u) => {
+    if (u.isDemo) return false;
+    const p = db.profiles.find((pr) => pr.uid === u.uid);
+    const effectiveRole = u.uid === targetUid ? nextRole : u.role;
+    const effectiveStatus =
+      u.uid === targetUid ? nextStatus : p?.internshipStatus || 'Active';
+    return effectiveRole === 'super_admin' && effectiveStatus !== 'Suspended';
+  });
+  if (!user.isDemo && user.role === 'super_admin' && activeRealSupersAfter.length === 0) {
+    throw Object.assign(
+      new Error('At least one active Super Admin account must remain.'),
+      { statusCode: 400 }
+    );
+  }
+
+  if (typeof updates.newPassword === 'string' && updates.newPassword.length > 0) {
+    if (updates.newPassword.length < 8) {
+      throw Object.assign(new Error('New password must be at least 8 characters long.'), {
+        statusCode: 400,
+      });
+    }
+    user.passwordHash = hashPassword(updates.newPassword);
+  }
+
+  const now = nowIso();
+  user.role = nextRole;
+  db.users[uIdx] = user;
+
+  db.profiles[pIdx] = {
+    ...profile,
+    fullName:
+      updates.fullName !== undefined
+        ? normalizeBoundedString(updates.fullName, 2, 120, profile.fullName)
+        : profile.fullName,
+    degree:
+      updates.title !== undefined
+        ? normalizeBoundedString(
+            updates.title,
+            2,
+            120,
+            nextRole === 'super_admin' ? 'Super Administrator' : 'Analytics Faculty'
+          )
+        : profile.degree,
+    phoneNumber:
+      updates.phoneNumber !== undefined
+        ? normalizeBoundedString(updates.phoneNumber, 5, 30, profile.phoneNumber)
+        : profile.phoneNumber,
+    role: nextRole,
+    internshipStatus: nextStatus,
+    updatedAt: now,
+  };
+
+  await persistDb(db);
+  const updatedProfile = db.profiles[pIdx];
+  return {
+    uid: updatedProfile.uid,
+    fullName: updatedProfile.fullName,
+    email: updatedProfile.email,
+    role: nextRole,
+    degree: updatedProfile.degree,
+    phoneNumber: updatedProfile.phoneNumber,
+    internshipStatus: updatedProfile.internshipStatus,
+    isDemo: Boolean(user.isDemo),
+    createdAt: updatedProfile.createdAt,
+    updatedAt: updatedProfile.updatedAt,
+  };
+}
+
+export async function deleteStaffAccount(
+  targetUid: string,
+  actorUid: string
+): Promise<void> {
+  if (targetUid === actorUid) {
+    throw Object.assign(new Error('You cannot remove your own currently signed-in account.'), {
+      statusCode: 400,
+    });
+  }
+  const db = getDb();
+  const user = db.users.find((u) => u.uid === targetUid);
+  if (!user || !isStaffRole(user.role)) {
+    throw Object.assign(new Error('Faculty or Admin account not found.'), { statusCode: 404 });
+  }
+  if (user.isDemo) {
+    throw Object.assign(new Error('Demo preview accounts cannot be deleted.'), {
+      statusCode: 400,
+    });
+  }
+  if (user.role === 'super_admin') {
+    const remainingSupers = db.users.filter(
+      (u) => !u.isDemo && u.uid !== targetUid && u.role === 'super_admin'
+    );
+    if (remainingSupers.length === 0) {
+      throw Object.assign(
+        new Error('At least one Super Admin account must remain.'),
+        { statusCode: 400 }
+      );
+    }
+  }
+  db.users = db.users.filter((u) => u.uid !== targetUid);
+  db.profiles = db.profiles.filter((p) => p.uid !== targetUid);
+  await persistDb(db);
 }

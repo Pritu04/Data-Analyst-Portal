@@ -59,7 +59,7 @@ import {
 } from '../../lib/tableauCourseData';
 import { downloadPortalFile, uploadPortalFile } from '../../lib/fileUpload';
 import { LessonMarkdownRenderer } from '../ui/LessonMarkdownRenderer';
-import { EmptyState, StatusTag } from '../ui/PortalPrimitives';
+import { EmptyState, StatusTag, SubmissionHistoryTimeline } from '../ui/PortalPrimitives';
 import { LessonNotesPanel } from './LessonNotesPanel';
 import { ModuleStepBar } from './ModuleStepBar';
 
@@ -262,6 +262,7 @@ export function StudentTableauCourseView({
   const quizStartRef = useRef<number>(Date.now());
 
   // Inline Assignment submission state
+  const [selectedAssignmentId, setSelectedAssignmentId] = useState<string>('');
   const [uploadFile, setUploadFile] = useState<File | null>(null);
   const [assignmentNotes, setAssignmentNotes] = useState('');
   const [submittingAssignment, setSubmittingAssignment] = useState(false);
@@ -366,14 +367,30 @@ export function StudentTableauCourseView({
     [linkedQuiz, quizAttempts]
   );
 
-  const linkedAssignment = useMemo(() => {
-    if (!activeModule) return undefined;
+  const moduleAssignments = useMemo(() => {
+    if (!activeModule) return [];
+    const matched = assignments.filter((a) => a.moduleId === activeModule.id);
+    if (matched.length > 0) return matched;
     const expectedId = getAssignmentIdForTableauModule(activeModule.id);
-    return (
-      assignments.find((a) => a.moduleId === activeModule.id) ||
-      assignments.find((a) => a.id === expectedId)
-    );
+    const fallback = assignments.find((a) => a.id === expectedId);
+    return fallback ? [fallback] : [];
   }, [activeModule, assignments]);
+
+  useEffect(() => {
+    if (
+      moduleAssignments.length > 0 &&
+      !moduleAssignments.some((a) => a.id === selectedAssignmentId)
+    ) {
+      setSelectedAssignmentId(moduleAssignments[0].id);
+      setUploadFile(null);
+      setAssignmentNotes('');
+    }
+  }, [moduleAssignments, selectedAssignmentId]);
+
+  const linkedAssignment = useMemo(
+    () => moduleAssignments.find((a) => a.id === selectedAssignmentId) || moduleAssignments[0],
+    [moduleAssignments, selectedAssignmentId]
+  );
 
   const linkedAssignmentFiles = useMemo(
     () =>
@@ -1816,13 +1833,53 @@ export function StudentTableauCourseView({
             {/* TAB 4: Assignment & Portfolio Projects */}
             {activeTab === 'assignment' && (
               <div className="space-y-6">
+                {moduleAssignments.length > 1 && (
+                  <div className="bg-white border border-slate-200 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
+                    <div className="text-xs font-semibold text-slate-700">
+                      Module &amp; Chapter Assignments ({moduleAssignments.length})
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      {moduleAssignments.map((asgn, idx) => {
+                        const sub = assignmentSubmissions.find((s) => s.assignmentId === asgn.id);
+                        const isActive = linkedAssignment?.id === asgn.id;
+                        return (
+                          <button
+                            key={asgn.id}
+                            type="button"
+                            onClick={() => {
+                              setSelectedAssignmentId(asgn.id);
+                              setUploadFile(null);
+                              setAssignmentNotes(sub?.notes || '');
+                              setErrorMsg('');
+                              setStatusNotice('');
+                            }}
+                            className={`px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors text-left ${
+                              isActive
+                                ? 'bg-sky-600 text-white border-sky-600'
+                                : 'bg-slate-50 text-slate-700 border-slate-200 hover:border-slate-300'
+                            }`}
+                          >
+                            {asgn.assignmentScope === 'chapter'
+                              ? `Chapter Task ${idx + 1}: `
+                              : `Lab ${idx + 1}: `}
+                            {asgn.title}
+                            {sub?.status === 'Evaluated' ? ' ✓' : ''}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
                 {linkedAssignment ? (
                   <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
                     <div className="flex flex-wrap items-start justify-between gap-4 pb-4 border-b border-slate-200">
                       <div>
                         <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 mb-1 tabular-nums">
                           <span className="font-mono font-semibold text-sky-700">
-                            Linked Tableau Assignment
+                            {linkedAssignment.assignmentScope === 'chapter' || linkedAssignment.lessonId
+                              ? `Chapter-wise${linkedAssignment.lessonTitle ? ` · ${linkedAssignment.lessonTitle}` : ''}`
+                              : 'Module-wise Tableau Assignment'}
                           </span>
                           <span>·</span>
                           <span className="inline-flex items-center gap-1">
@@ -1886,6 +1943,8 @@ export function StudentTableauCourseView({
                         )}
                       </div>
                     )}
+
+                    {linkedSubmission && <SubmissionHistoryTimeline submission={linkedSubmission} />}
 
                     {linkedAssignment.submissionsEnabled &&
                       linkedSubmission?.status !== 'Evaluated' && (

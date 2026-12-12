@@ -60,7 +60,7 @@ import {
 } from '../../lib/sqlLabEngine';
 import { downloadPortalFile, uploadPortalFile } from '../../lib/fileUpload';
 import { LessonMarkdownRenderer } from '../ui/LessonMarkdownRenderer';
-import { EmptyState, StatusTag } from '../ui/PortalPrimitives';
+import { EmptyState, StatusTag, SubmissionHistoryTimeline } from '../ui/PortalPrimitives';
 import { LessonNotesPanel } from './LessonNotesPanel';
 import { ModuleStepBar } from './ModuleStepBar';
 
@@ -1416,7 +1416,9 @@ export function StudentSqlCourseView({
                                   : 'bg-slate-50 text-slate-700 border-slate-200 hover:border-slate-300'
                               }`}
                             >
-                              Query Lab {idx + 1}:{' '}
+                              {asgn.assignmentScope === 'chapter'
+                                ? `Chapter Lab ${idx + 1}: `
+                                : `Query Lab ${idx + 1}: `}
                               {asgn.title.replace(/^SQL Lab \d+:\s*/, '')}
                               {sub?.status === 'Evaluated' ? ' ✓' : ''}
                             </button>
@@ -1433,10 +1435,15 @@ export function StudentSqlCourseView({
                       <>
                         <div className="flex flex-wrap items-start justify-between gap-3 pb-4 border-b border-slate-100">
                           <div>
+                            <div className="text-xs font-mono text-indigo-700 font-semibold mb-1">
+                              {linkedAssignment.assignmentScope === 'chapter' || linkedAssignment.lessonId
+                                ? `Chapter-wise${linkedAssignment.lessonTitle ? ` · ${linkedAssignment.lessonTitle}` : ''}`
+                                : 'Module-wise SQL Assignment'}
+                            </div>
                             <h4 className="text-base font-bold text-slate-900">
                               {linkedAssignment.title}
                             </h4>
-                          <p className="text-xs text-slate-500 mt-0.5">
+                          <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
                             Due {linkedAssignment.dueDate} · Max {linkedAssignment.maxMarks} pts
                           </p>
                         </div>
@@ -1484,6 +1491,8 @@ export function StudentSqlCourseView({
                           <div>{linkedEvaluation.feedback}</div>
                         </div>
                       )}
+
+                      {linkedSubmission && <SubmissionHistoryTimeline submission={linkedSubmission} />}
 
                       {asgnNotice && (
                         <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-800">

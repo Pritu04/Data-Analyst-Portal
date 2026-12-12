@@ -14,9 +14,15 @@ import {
   AssignmentFile,
   AssignmentSubmission,
   Evaluation,
+  Lesson,
 } from '../../types/portal';
 import { downloadPortalFile, uploadPortalFile } from '../../lib/fileUpload';
-import { EmptyState, StatusTag } from '../ui/PortalPrimitives';
+import {
+  EmptyState,
+  StatusTag,
+  SubmissionHistoryTimeline,
+  formatPortalDateTime,
+} from '../ui/PortalPrimitives';
 import { ExcelSimulator } from '../ExcelSimulator';
 
 interface StudentAssignmentsViewProps {
@@ -24,6 +30,7 @@ interface StudentAssignmentsViewProps {
   assignmentFiles: AssignmentFile[];
   submissions: AssignmentSubmission[];
   evaluations: Evaluation[];
+  lessons?: Lesson[];
   onSubmitAssignment: (params: {
     assignmentId: string;
     status: 'In Progress' | 'Submitted';
@@ -40,10 +47,12 @@ export function StudentAssignmentsView({
   assignmentFiles,
   submissions,
   evaluations,
+  lessons = [],
   onSubmitAssignment,
 }: StudentAssignmentsViewProps) {
   const [selectedId, setSelectedId] = useState<string>(assignments[0]?.id || '');
   const [filterStatus, setFilterStatus] = useState<string>('all');
+  const [scopeFilter, setScopeFilter] = useState<'all' | 'module' | 'chapter'>('all');
   const [trackFilter, setTrackFilter] = useState<
     'all' | 'core' | 'excel' | 'sql' | 'python' | 'stats' | 'powerbi' | 'tableau'
   >('all');
@@ -54,6 +63,17 @@ export function StudentAssignmentsView({
   const [errorMsg, setErrorMsg] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
   const [showSimulator, setShowSimulator] = useState(false);
+
+  const lessonTitleMap = useMemo(
+    () => new Map(lessons.map((l) => [l.id, l.title])),
+    [lessons]
+  );
+
+  const resolveScope = (a: Assignment): 'module' | 'chapter' =>
+    a.assignmentScope === 'chapter' || Boolean(a.lessonId) ? 'chapter' : 'module';
+
+  const resolveLessonTitle = (a: Assignment): string =>
+    a.lessonTitle || (a.lessonId ? lessonTitleMap.get(a.lessonId) || '' : '');
 
   const getTrackKey = (
     a: Assignment
@@ -89,17 +109,19 @@ export function StudentAssignmentsView({
     const q = searchQuery.trim().toLowerCase();
     return assignments.filter((a) => {
       if (filterStatus !== 'all' && getEffectiveStatus(a) !== filterStatus) return false;
+      if (scopeFilter !== 'all' && resolveScope(a) !== scopeFilter) return false;
       if (trackFilter !== 'all' && getTrackKey(a) !== trackFilter) return false;
       if (
         q &&
         !a.title.toLowerCase().includes(q) &&
-        !a.instructions.toLowerCase().includes(q)
+        !a.instructions.toLowerCase().includes(q) &&
+        !resolveLessonTitle(a).toLowerCase().includes(q)
       ) {
         return false;
       }
       return true;
     });
-  }, [assignments, filterStatus, trackFilter, searchQuery, submissionMap]);
+  }, [assignments, filterStatus, scopeFilter, trackFilter, searchQuery, submissionMap, lessonTitleMap]);
 
   const activeAssignment =
     filteredAssignments.find((a) => a.id === selectedId) ||
@@ -233,24 +255,47 @@ export function StudentAssignmentsView({
         </div>
       </div>
 
-      {/* Status Filter Tabs */}
-      <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-lg w-fit">
-        {['all', 'Not Started', 'In Progress', 'Submitted', 'Evaluated', 'Resubmission Required'].map(
-          (st) => (
+      {/* Status & Scope Filter Tabs */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-lg w-fit">
+          {['all', 'Not Started', 'In Progress', 'Submitted', 'Evaluated', 'Resubmission Required'].map(
+            (st) => (
+              <button
+                key={st}
+                type="button"
+                onClick={() => setFilterStatus(st)}
+                className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                  filterStatus === st
+                    ? 'bg-white text-slate-900 shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {st === 'all' ? 'All Statuses' : st}
+              </button>
+            )
+          )}
+        </div>
+
+        <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg w-fit">
+          {[
+            { id: 'all', label: 'All Scopes' },
+            { id: 'module', label: 'Module-wise' },
+            { id: 'chapter', label: 'Chapter-wise' },
+          ].map((sc) => (
             <button
-              key={st}
+              key={sc.id}
               type="button"
-              onClick={() => setFilterStatus(st)}
+              onClick={() => setScopeFilter(sc.id as 'all' | 'module' | 'chapter')}
               className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-                filterStatus === st
+                scopeFilter === sc.id
                   ? 'bg-white text-slate-900 shadow-sm'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              {st === 'all' ? 'All Statuses' : st}
+              {sc.label}
             </button>
-          )
-        )}
+          ))}
+        </div>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
@@ -263,7 +308,10 @@ export function StudentAssignmentsView({
           ) : (
             filteredAssignments.map((a) => {
               const effStatus = getEffectiveStatus(a);
+              const sub = submissionMap.get(a.id);
               const isSelected = activeAssignment?.id === a.id;
+              const isChapter = resolveScope(a) === 'chapter';
+              const chapterTitle = resolveLessonTitle(a);
               return (
                 <button
                   key={a.id}
@@ -273,22 +321,34 @@ export function StudentAssignmentsView({
                     setErrorMsg('');
                     setSuccessMsg('');
                     setSelectedFile(null);
-                    setNotes(submissionMap.get(a.id)?.notes || '');
+                    setNotes(sub?.notes || '');
                   }}
                   className={`w-full text-left p-5 transition-colors ${
                     isSelected ? 'bg-blue-50/60' : 'hover:bg-slate-50'
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2 mb-2">
-                    <span className="text-xs font-mono text-slate-500">
-                      Module {a.weekNumber} · {a.maxMarks} marks
+                    <span className="text-xs font-mono text-slate-500 truncate">
+                      Module {a.weekNumber} · {isChapter ? 'Chapter-wise' : 'Module-wise'} · {a.maxMarks} marks
                     </span>
                     <StatusTag status={effStatus} />
                   </div>
                   <div className="text-sm font-semibold text-slate-900 mb-1">{a.title}</div>
-                  <div className="text-xs text-slate-500 flex items-center gap-1.5 tabular-nums">
-                    <Calendar className="w-3.5 h-3.5" />
-                    Due {a.dueDate}
+                  {isChapter && chapterTitle && (
+                    <div className="text-xs text-blue-700 font-medium mb-1 truncate">
+                      Chapter: {chapterTitle}
+                    </div>
+                  )}
+                  <div className="text-xs text-slate-500 flex flex-wrap items-center gap-x-3 gap-y-1 tabular-nums">
+                    <span className="inline-flex items-center gap-1.5">
+                      <Calendar className="w-3.5 h-3.5" />
+                      Due {a.dueDate}
+                    </span>
+                    {Boolean(sub?.completedAt || sub?.submittedAt) && (
+                      <span className="text-emerald-700">
+                        Submitted {formatPortalDateTime(sub?.completedAt || sub?.submittedAt)}
+                      </span>
+                    )}
                   </div>
                 </button>
               );
@@ -302,8 +362,11 @@ export function StudentAssignmentsView({
             <div className="flex flex-wrap items-start justify-between gap-3 pb-5 border-b border-slate-200">
               <div>
                 <div className="text-xs font-mono text-slate-500 mb-1">
-                  Module {activeAssignment.weekNumber} · Max Marks: {activeAssignment.maxMarks} · Due{' '}
-                  {activeAssignment.dueDate}
+                  Module {activeAssignment.weekNumber} ·{' '}
+                  {resolveScope(activeAssignment) === 'chapter'
+                    ? `Chapter-wise${resolveLessonTitle(activeAssignment) ? `: ${resolveLessonTitle(activeAssignment)}` : ''}`
+                    : 'Module-wise'}{' '}
+                  · Max Marks: {activeAssignment.maxMarks} · Due {activeAssignment.dueDate}
                 </div>
                 <h2 className="text-xl font-bold text-slate-900">{activeAssignment.title}</h2>
               </div>
@@ -414,7 +477,14 @@ export function StudentAssignmentsView({
 
             {/* Submission Form */}
             <div className="pt-5 border-t border-slate-200 space-y-4">
-              <h3 className="text-sm font-semibold text-slate-900">Your Submission</h3>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold text-slate-900">Your Submission</h3>
+                {Boolean(activeSub?.completedAt || activeSub?.submittedAt) && (
+                  <span className="text-xs text-slate-500 tabular-nums">
+                    Completed: {formatPortalDateTime(activeSub?.completedAt || activeSub?.submittedAt)}
+                  </span>
+                )}
+              </div>
 
               {activeSub && activeSub.fileName && (
                 <div className="flex items-center justify-between gap-3 p-3 bg-slate-50 border border-slate-200 rounded-lg">
@@ -434,6 +504,8 @@ export function StudentAssignmentsView({
                   </button>
                 </div>
               )}
+
+              {activeSub && <SubmissionHistoryTimeline submission={activeSub} />}
 
               {!activeAssignment.submissionsEnabled ? (
                 <div className="p-3.5 rounded-lg bg-slate-100 text-xs text-slate-600 flex items-center gap-2">

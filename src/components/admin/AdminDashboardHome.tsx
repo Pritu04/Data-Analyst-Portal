@@ -73,12 +73,14 @@ export function AdminDashboardHome({
   quizAttempts,
   onNavigate,
 }: AdminDashboardHomeProps) {
-  const { profile } = useAuth();
+  const { profile, isSuperAdmin } = useAuth();
   const [chartView, setChartView] = useState<'track' | 'week'>('track');
   const [pipelineView, setPipelineView] = useState<'cohort' | 'grading'>('cohort');
   const [queueFilter, setQueueFilter] = useState<'all' | 'Assignment' | 'Project'>('all');
 
-  const firstName = (profile?.fullName || 'Administrator').trim().split(/\s+/)[0] || 'Administrator';
+  const firstName =
+    (profile?.fullName || (isSuperAdmin ? 'Director' : 'Faculty')).trim().split(/\s+/)[0] ||
+    (isSuperAdmin ? 'Director' : 'Faculty');
 
   const totalStudents = students.length;
   const activeInterns = students.filter((s) => s.internshipStatus === 'Active').length;
@@ -283,9 +285,9 @@ export function AdminDashboardHome({
       iconClass: 'bg-indigo-50 text-indigo-600',
     },
     {
-      id: 'lessons',
-      title: 'Study Materials',
-      detail: `${lessons.length} published lessons`,
+      id: 'teaching',
+      title: 'Teach & Read Material',
+      detail: `${lessons.length} formatted study lessons`,
       icon: BookOpen,
       iconClass: 'bg-sky-50 text-sky-600',
     },
@@ -303,6 +305,17 @@ export function AdminDashboardHome({
       icon: Award,
       iconClass: 'bg-amber-50 text-amber-600',
     },
+    ...(isSuperAdmin
+      ? [
+          {
+            id: 'staff',
+            title: 'Faculty & Admins',
+            detail: 'Manage teaching staff & roles',
+            icon: ShieldCheck,
+            iconClass: 'bg-purple-50 text-purple-600',
+          },
+        ]
+      : []),
   ];
 
   return (
@@ -350,6 +363,14 @@ export function AdminDashboardHome({
               </button>
               <button
                 type="button"
+                onClick={() => onNavigate('teaching')}
+                className="cursor-pointer inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-white/15 hover:bg-white/25 border border-white/25 rounded-xl transition-colors whitespace-nowrap"
+              >
+                <BookOpen className="w-4 h-4" />
+                Teach &amp; Read
+              </button>
+              <button
+                type="button"
                 onClick={() => onNavigate('students')}
                 className="cursor-pointer inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-white/15 hover:bg-white/25 border border-white/25 rounded-xl transition-colors whitespace-nowrap"
               >
@@ -367,7 +388,9 @@ export function AdminDashboardHome({
               </div>
               <div className="rounded-xl bg-white/12 border border-white/20 backdrop-blur-sm px-4 py-3">
                 <div className="text-[11px] font-medium text-blue-100/85">Portal Access</div>
-                <div className="text-base font-bold text-white mt-0.5">Administrator</div>
+                <div className="text-base font-bold text-white mt-0.5">
+                  {isSuperAdmin ? 'Super Admin' : 'Faculty Mentor'}
+                </div>
               </div>
               <div className="rounded-xl bg-white/12 border border-white/20 backdrop-blur-sm px-4 py-3">
                 <div className="text-[11px] font-medium text-blue-100/85">Review Queue</div>

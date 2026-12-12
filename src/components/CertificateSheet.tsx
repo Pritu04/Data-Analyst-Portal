@@ -1,6 +1,6 @@
 import React, { useRef, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
-import { Award, CheckCircle2, Download, Printer, ShieldAlert, X } from 'lucide-react';
+import { Award, CheckCircle2, Download, Edit3, Printer, ShieldAlert, X } from 'lucide-react';
 import { downloadCertificateAsPdf } from '../lib/certificatePdf';
 import type { Certificate } from '../types/portal';
 
@@ -8,6 +8,7 @@ interface CertificateSheetProps {
   certificate: Certificate;
   printableMode?: boolean;
   onClosePrintableMode?: () => void;
+  onEditClick?: () => void;
   paperRef?: React.RefObject<HTMLDivElement | null>;
 }
 
@@ -48,6 +49,7 @@ export function CertificateSheet({
   certificate,
   printableMode = false,
   onClosePrintableMode,
+  onEditClick,
   paperRef,
 }: CertificateSheetProps) {
   const internalRef = useRef<HTMLDivElement>(null);
@@ -246,11 +248,21 @@ export function CertificateSheet({
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          {onEditClick && (
+            <button
+              type="button"
+              onClick={onEditClick}
+              className="cursor-pointer inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-amber-950 bg-amber-300 hover:bg-amber-200 rounded-lg transition-colors whitespace-nowrap"
+            >
+              <Edit3 className="w-4 h-4" />
+              Edit Certificate
+            </button>
+          )}
           <button
             type="button"
             disabled={downloading}
             onClick={handleDownloadPdf}
-            className="cursor-pointer inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 rounded-lg transition-colors"
+            className="cursor-pointer inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap"
           >
             <Download className="w-4 h-4" />
             {downloading ? 'Generating PDF...' : 'Download as PDF'}

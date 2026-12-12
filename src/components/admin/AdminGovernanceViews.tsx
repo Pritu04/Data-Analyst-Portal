@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ResponsiveContainer,
   BarChart,
@@ -11,6 +11,8 @@ import {
 import {
   Award,
   CheckCircle2,
+  Edit3,
+  Eye,
   FileSpreadsheet,
   FileText,
   Megaphone,
@@ -34,7 +36,8 @@ import {
   SyllabusModule,
   UserProfile,
 } from '../../types/portal';
-import { EmptyState, StatusTag } from '../ui/PortalPrimitives';
+import { EmptyState, ResponsiveModal, StatusTag } from '../ui/PortalPrimitives';
+import { CertificateSheet } from '../CertificateSheet';
 import {
   buildCohortAnalyticsReport,
   exportCohortReportCsv,
@@ -176,6 +179,190 @@ export function AdminAnnouncementsView({
   );
 }
 
+export function CertificateEditModal({
+  certificate,
+  onClose,
+  onSave,
+  canManageStatus = true,
+}: {
+  certificate: Certificate | null;
+  onClose: () => void;
+  onSave: (certificateId: string, updates: Partial<Certificate>) => Promise<Certificate | void>;
+  canManageStatus?: boolean;
+}) {
+  const [studentName, setStudentName] = useState('');
+  const [internshipTitle, setInternshipTitle] = useState('');
+  const [duration, setDuration] = useState('');
+  const [completionDate, setCompletionDate] = useState('');
+  const [organizationName, setOrganizationName] = useState('');
+  const [authorizedSignatory, setAuthorizedSignatory] = useState('');
+  const [status, setStatus] = useState<'Issued' | 'Revoked'>('Issued');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (!certificate) return;
+    setStudentName(certificate.studentName || '');
+    setInternshipTitle(certificate.internshipTitle || '');
+    setDuration(certificate.duration || '');
+    setCompletionDate(certificate.completionDate || '');
+    setOrganizationName(certificate.organizationName || '');
+    setAuthorizedSignatory(certificate.authorizedSignatory || '');
+    setStatus(certificate.status === 'Revoked' ? 'Revoked' : 'Issued');
+    setError('');
+  }, [certificate]);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!certificate) return;
+    setSaving(true);
+    setError('');
+    try {
+      await onSave(certificate.certificateId, {
+        studentName: studentName.trim(),
+        internshipTitle: internshipTitle.trim(),
+        duration: duration.trim(),
+        completionDate: completionDate.trim(),
+        organizationName: organizationName.trim(),
+        authorizedSignatory: authorizedSignatory.trim(),
+        ...(canManageStatus ? { status } : {}),
+      });
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to save certificate changes.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <ResponsiveModal
+      open={Boolean(certificate)}
+      onClose={onClose}
+      title={certificate ? `Edit Certificate · ${certificate.certificateId}` : 'Edit Certificate'}
+      subtitle="Update recipient name, program title, dates, signatory, or credential status."
+      maxWidthClass="sm:max-w-xl"
+      zIndexClass="z-[70]"
+    >
+      <form onSubmit={handleSubmit} className="space-y-4">
+        {error && (
+          <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-800">
+            {error}
+          </div>
+        )}
+        <div>
+          <label className="block text-xs font-semibold text-slate-700 mb-1">
+            Recipient / Student Name
+          </label>
+          <input
+            type="text"
+            required
+            value={studentName}
+            onChange={(e) => setStudentName(e.target.value)}
+            className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-600"
+          />
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              Internship / Program Title
+            </label>
+            <input
+              type="text"
+              required
+              value={internshipTitle}
+              onChange={(e) => setInternshipTitle(e.target.value)}
+              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-600"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              Program Duration
+            </label>
+            <input
+              type="text"
+              required
+              value={duration}
+              onChange={(e) => setDuration(e.target.value)}
+              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-600"
+            />
+          </div>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              Completion Date
+            </label>
+            <input
+              type="date"
+              required
+              value={completionDate}
+              onChange={(e) => setCompletionDate(e.target.value)}
+              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-600"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              Credential Status
+            </label>
+            <select
+              value={status}
+              disabled={!canManageStatus}
+              onChange={(e) => setStatus(e.target.value as 'Issued' | 'Revoked')}
+              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white disabled:bg-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-600"
+            >
+              <option value="Issued">Issued (Verified)</option>
+              <option value="Revoked">Revoked</option>
+            </select>
+          </div>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              Organization Name
+            </label>
+            <input
+              type="text"
+              required
+              value={organizationName}
+              onChange={(e) => setOrganizationName(e.target.value)}
+              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-600"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              Authorized Signatory
+            </label>
+            <input
+              type="text"
+              required
+              value={authorizedSignatory}
+              onChange={(e) => setAuthorizedSignatory(e.target.value)}
+              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-600"
+            />
+          </div>
+        </div>
+        <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-slate-200">
+          <button
+            type="button"
+            onClick={onClose}
+            className="px-4 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg cursor-pointer"
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            disabled={saving}
+            className="px-4 py-2 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 rounded-lg cursor-pointer"
+          >
+            {saving ? 'Saving...' : 'Save Certificate Changes'}
+          </button>
+        </div>
+      </form>
+    </ResponsiveModal>
+  );
+}
+
 export function AdminCertificatesView({
   students,
   programs,
@@ -189,6 +376,8 @@ export function AdminCertificatesView({
   adminUid,
   onIssueCertificate,
   onToggleCertificateStatus,
+  onUpdateCertificate,
+  canManageStatus = true,
 }: {
   students: UserProfile[];
   programs: InternshipProgram[];
@@ -213,9 +402,16 @@ export function AdminCertificatesView({
     issuedByUid: string;
   }) => Promise<void>;
   onToggleCertificateStatus: (certId: string, status: 'Issued' | 'Revoked') => Promise<void>;
+  onUpdateCertificate?: (
+    certId: string,
+    updates: Partial<Certificate>
+  ) => Promise<Certificate | void>;
+  canManageStatus?: boolean;
 }) {
   const [issuingUid, setIssuingUid] = useState<string | null>(null);
   const [message, setMessage] = useState('');
+  const [previewCert, setPreviewCert] = useState<Certificate | null>(null);
+  const [editingCert, setEditingCert] = useState<Certificate | null>(null);
 
   const defaultProgram = programs[0];
 
@@ -319,24 +515,46 @@ export function AdminCertificatesView({
                       </td>
                       <td className="px-5 py-3.5">
                         {cert ? (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              onToggleCertificateStatus(
-                                cert.certificateId,
-                                cert.status === 'Issued' ? 'Revoked' : 'Issued'
-                              )
-                            }
-                            className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-md"
-                          >
-                            {cert.status === 'Issued' ? 'Revoke' : 'Reinstate'}
-                          </button>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setPreviewCert(cert)}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-md cursor-pointer"
+                            >
+                              <Eye className="w-3.5 h-3.5" />
+                              View Certificate
+                            </button>
+                            {onUpdateCertificate && (
+                              <button
+                                type="button"
+                                onClick={() => setEditingCert(cert)}
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-amber-800 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-md cursor-pointer"
+                              >
+                                <Edit3 className="w-3.5 h-3.5" />
+                                Edit
+                              </button>
+                            )}
+                            {canManageStatus && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onToggleCertificateStatus(
+                                    cert.certificateId,
+                                    cert.status === 'Issued' ? 'Revoked' : 'Issued'
+                                  )
+                                }
+                                className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-md cursor-pointer"
+                              >
+                                {cert.status === 'Issued' ? 'Revoke' : 'Reinstate'}
+                              </button>
+                            )}
+                          </div>
                         ) : (
                           <button
                             type="button"
                             disabled={issuingUid === stu.uid}
                             onClick={() => handleIssue(stu)}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 rounded-md"
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 rounded-md cursor-pointer"
                           >
                             <ShieldCheck className="w-3.5 h-3.5" />
                             {issuingUid === stu.uid ? 'Issuing...' : 'Issue Certificate'}
@@ -350,6 +568,31 @@ export function AdminCertificatesView({
             </table>
           </div>
         </div>
+      )}
+
+      {previewCert && (
+        <CertificateSheet
+          certificate={previewCert}
+          printableMode
+          onEditClick={onUpdateCertificate ? () => setEditingCert(previewCert) : undefined}
+          onClosePrintableMode={() => setPreviewCert(null)}
+        />
+      )}
+
+      {onUpdateCertificate && (
+        <CertificateEditModal
+          certificate={editingCert}
+          canManageStatus={canManageStatus}
+          onClose={() => setEditingCert(null)}
+          onSave={async (certId, updates) => {
+            const updated = await onUpdateCertificate(certId, updates);
+            if (updated) {
+              setPreviewCert((curr) => (curr && curr.certificateId === certId ? updated : curr));
+            }
+            setMessage(`Updated certificate ${certId}.`);
+            return updated;
+          }}
+        />
       )}
     </div>
   );

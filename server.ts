@@ -6,12 +6,14 @@ import fs from 'fs';
 import crypto from 'crypto';
 import multer from 'multer';
 import { SAMPLE_DATASETS } from './src/lib/sampleDatasets.ts';
+import { isStaffRole } from './src/types/portal.ts';
 import {
   type SessionPayload,
   adminEvaluateSubmission,
   adminUpdateStudentStatus,
   createAssignmentFile,
   createLessonResource,
+  createStaffAccount,
   deleteAnnouncement,
   deleteAssignment,
   deleteLesson,
@@ -21,6 +23,7 @@ import {
   deleteProject,
   deleteQuiz,
   deleteQuizQuestion,
+  deleteStaffAccount,
   getAuthSetupStatus,
   getBootstrapData,
   getStorageMode,
@@ -28,6 +31,7 @@ import {
   getUserProfileByUid,
   initializePortalStore,
   issueCertificate,
+  listStaffAccounts,
   loginAsDemoRole,
   loginWithCredentials,
   registerStudentAccount,
@@ -49,7 +53,9 @@ import {
   syncCurriculumFromAdmin,
   syncOwnLeaderboard,
   toggleLessonCompletion,
+  updateCertificateDetails,
   updateCertificateStatus,
+  updateStaffAccount,
   updateStudentProfile,
   verifyCertificateById,
   verifySessionToken,
@@ -134,8 +140,16 @@ const requireAuth = async (req: AuthenticatedRequest, res: Response, next: NextF
 };
 
 const requireAdmin = (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
-  if (!req.user || req.user.role !== 'admin') {
-    res.status(403).json({ error: 'Forbidden: Administrator privileges required' });
+  if (!req.user || !isStaffRole(req.user.role)) {
+    res.status(403).json({ error: 'Forbidden: Faculty or Administrator privileges required' });
+    return;
+  }
+  next();
+};
+
+const requireSuperAdmin = (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+  if (!req.user || req.user.role !== 'super_admin') {
+    res.status(403).json({ error: 'Forbidden: Super Admin privileges required' });
     return;
   }
   next();
@@ -202,11 +216,17 @@ app.post('/api/auth/register', async (req: Request, res: Response) => {
 app.post('/api/auth/login', async (req: Request, res: Response) => {
   try {
     const { email, password, expectedRole } = req.body || {};
+    const normalizedExpected =
+      expectedRole === 'admin' ||
+      expectedRole === 'student' ||
+      expectedRole === 'super_admin' ||
+      expectedRole === 'staff'
+        ? expectedRole
+        : undefined;
     const result = await loginWithCredentials({
       email: String(email || ''),
       password: String(password || ''),
-      expectedRole:
-        expectedRole === 'admin' || expectedRole === 'student' ? expectedRole : undefined,
+      expectedRole: normalizedExpected,
     });
     res.json(result);
   } catch (err) {
@@ -219,15 +239,22 @@ app.post('/api/auth/admin-setup', async (req: Request, res: Response) => {
     const result = await setupFirstAdmin(req.body || {});
     res.status(201).json(result);
   } catch (err) {
-    sendError(res, err, 'Unable to initialize administrator account.');
+    sendError(res, err, 'Unable to initialize Super Admin account.');
   }
 });
 
 app.post('/api/auth/demo-login', async (req: Request, res: Response) => {
   try {
-    const role = req.body?.role === 'admin' ? 'admin' : req.body?.role === 'student' ? 'student' : null;
+    const role =
+      req.body?.role === 'super_admin'
+        ? 'super_admin'
+        : req.body?.role === 'admin'
+          ? 'admin'
+          : req.body?.role === 'student'
+            ? 'student'
+            : null;
     if (!role) {
-      res.status(400).json({ error: 'Please specify role: student or admin.' });
+      res.status(400).json({ error: 'Please specify role: student, admin (Faculty), or super_admin.' });
       return;
     }
     const result = await loginAsDemoRole(role);
@@ -298,7 +325,7 @@ app.get('/api/files/:storedName', requireAuth, (req: AuthenticatedRequest, res: 
 
 app.get('/api/portal/bootstrap', requireAuth, (req: AuthenticatedRequest, res: Response) => {
   try {
-    const isAdmin = req.user!.role === 'admin';
+    const isAdmin = isStaffRole(req.user!.role);
     res.json(getBootstrapData(req.user!.uid, isAdmin));
   } catch (err) {
     sendError(res, err, 'Unable to load portal data.');
@@ -447,7 +474,7 @@ app.put(
 app.post(
   '/api/admin/programs',
   requireAuth,
-  requireAdmin,
+  requireSuperAdmin,
   async (req: AuthenticatedRequest, res: Response) => {
     try {
       const { id, ...program } = req.body || {};
@@ -758,7 +785,7 @@ app.post(
 app.put(
   '/api/admin/certificates/:id/status',
   requireAuth,
-  requireAdmin,
+  requireSuperAdmin,
   async (req: AuthenticatedRequest, res: Response) => {
     try {
       await updateCertificateStatus(req.params.id, req.body?.status);
@@ -769,16 +796,91 @@ app.put(
   }
 );
 
+app.put(
+  '/api/admin/certificates/:id',
+  requireAuth,
+  requireAdmin,
+  async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const payload = { ...(req.body || {}) };
+      if (req.user!.role !== 'super_admin') {
+        delete payload.status;
+      }
+      const certificate = await updateCertificateDetails(req.params.id, payload);
+      res.json({ certificate });
+    } catch (err) {
+      sendError(res, err, 'Unable to update certificate details.');
+    }
+  }
+);
+
 app.post(
   '/api/admin/seed',
   requireAuth,
-  requireAdmin,
+  requireSuperAdmin,
   async (req: AuthenticatedRequest, res: Response) => {
     try {
       const result = await syncCurriculumFromAdmin(req.user!.uid);
       res.json(result);
     } catch (err) {
       sendError(res, err, 'Unable to synchronize curriculum.');
+    }
+  }
+);
+
+// --- Super Admin Governance Routes ---
+
+app.get(
+  '/api/super-admin/staff',
+  requireAuth,
+  requireSuperAdmin,
+  (_req: AuthenticatedRequest, res: Response) => {
+    try {
+      res.json({ staff: listStaffAccounts() });
+    } catch (err) {
+      sendError(res, err, 'Unable to load faculty and admin accounts.');
+    }
+  }
+);
+
+app.post(
+  '/api/super-admin/staff',
+  requireAuth,
+  requireSuperAdmin,
+  async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const staff = await createStaffAccount(req.body || {});
+      res.status(201).json({ staff });
+    } catch (err) {
+      sendError(res, err, 'Unable to create faculty or admin account.');
+    }
+  }
+);
+
+app.put(
+  '/api/super-admin/staff/:uid',
+  requireAuth,
+  requireSuperAdmin,
+  async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const staff = await updateStaffAccount(req.params.uid, req.user!.uid, req.body || {});
+      res.json({ staff });
+    } catch (err) {
+      sendError(res, err, 'Unable to update faculty or admin account.');
+    }
+  }
+);
+
+app.delete(
+  '/api/super-admin/staff/:uid',
+  requireAuth,
+  requireSuperAdmin,
+  async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      await deleteStaffAccount(req.params.uid, req.user!.uid);
+      res.json({ ok: true });
+    } catch (err) {
+      sendError(res, err, 'Unable to delete faculty or admin account.');
     }
   }
 );

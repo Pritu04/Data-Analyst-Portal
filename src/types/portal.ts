@@ -1,4 +1,8 @@
-export type UserRole = 'student' | 'admin';
+export type UserRole = 'student' | 'admin' | 'super_admin';
+
+export function isStaffRole(role?: string | null): boolean {
+  return role === 'admin' || role === 'super_admin';
+}
 
 export type InternshipStatus = 'Active' | 'Completed' | 'Suspended' | 'Pending';
 
@@ -65,6 +69,8 @@ export interface SyllabusModule {
   practicalExercise: string;
   orderIndex: number;
   isPublished: boolean;
+  facultyCompleted?: boolean;
+  facultyCompletedAt?: string;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -112,6 +118,9 @@ export interface Assignment {
   instructions: string;
   moduleId: string;
   weekNumber: number;
+  assignmentScope?: 'module' | 'chapter';
+  lessonId?: string;
+  lessonTitle?: string;
   dueDate: string;
   maxMarks: number;
   tasks: string[];
@@ -135,6 +144,22 @@ export interface AssignmentFile {
   createdAt?: unknown;
 }
 
+export interface AssignmentSubmissionEvent {
+  id: string;
+  status: AssignmentStatus;
+  fileName: string;
+  fileUrl: string;
+  fileType: string;
+  fileSize: number;
+  notes: string;
+  timestamp: string;
+  eventType: 'draft' | 'submitted' | 'evaluated' | 'resubmission_requested';
+  marks?: number;
+  maxMarks?: number;
+  feedback?: string;
+  actorUid?: string;
+}
+
 export interface AssignmentSubmission {
   id: string;
   assignmentId: string;
@@ -147,7 +172,9 @@ export interface AssignmentSubmission {
   fileSize: number;
   notes: string;
   submittedAt?: unknown;
+  completedAt?: string;
   updatedAt?: unknown;
+  submissionHistory?: AssignmentSubmissionEvent[];
 }
 
 export interface Evaluation {

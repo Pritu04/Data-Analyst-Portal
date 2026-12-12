@@ -19,6 +19,7 @@ import {
   Megaphone,
   Menu,
   Settings,
+  ShieldCheck,
   Sigma,
   TrendingUp,
   User,
@@ -32,6 +33,7 @@ export interface NavItem {
   label: string;
   icon: React.ElementType;
   section?: string;
+  minRole?: 'admin' | 'super_admin';
 }
 
 export const STUDENT_NAV_ITEMS: NavItem[] = [
@@ -52,19 +54,21 @@ export const STUDENT_NAV_ITEMS: NavItem[] = [
 ];
 
 export const ADMIN_NAV_ITEMS: NavItem[] = [
-  { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard, section: 'Admin Portal' },
-  { id: 'submissions', label: 'Grading Queue', icon: CheckSquare, section: 'Admin Portal' },
-  { id: 'students', label: 'Assigned Students', icon: Users, section: 'Admin Portal' },
-  { id: 'reports', label: 'Cohort Reports', icon: BarChart2, section: 'Admin Portal' },
-  { id: 'announcements', label: 'Announcements', icon: Megaphone, section: 'Admin Portal' },
-  { id: 'programs', label: 'Programs', icon: GraduationCap, section: 'Curriculum' },
+  { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard, section: 'Faculty Workspace' },
+  { id: 'submissions', label: 'Grading Queue', icon: CheckSquare, section: 'Faculty Workspace' },
+  { id: 'students', label: 'Assigned Students', icon: Users, section: 'Faculty Workspace' },
+  { id: 'reports', label: 'Cohort Reports', icon: BarChart2, section: 'Faculty Workspace' },
+  { id: 'announcements', label: 'Announcements', icon: Megaphone, section: 'Faculty Workspace' },
+  { id: 'teaching', label: 'Teach & Read', icon: BookOpen, section: 'Curriculum' },
   { id: 'syllabus', label: 'Modules', icon: Layers, section: 'Curriculum' },
-  { id: 'lessons', label: 'Study Materials', icon: BookOpen, section: 'Curriculum' },
+  { id: 'lessons', label: 'Edit Materials', icon: BookOpen, section: 'Curriculum' },
+  { id: 'programs', label: 'Programs', icon: GraduationCap, section: 'Curriculum', minRole: 'super_admin' },
   { id: 'assignments', label: 'Assignments', icon: FileSpreadsheet, section: 'Coursework' },
   { id: 'projects', label: 'Projects', icon: FolderKanban, section: 'Coursework' },
   { id: 'assessments', label: 'Quizzes', icon: ClipboardCheck, section: 'Coursework' },
   { id: 'certificates', label: 'Certificates', icon: Award, section: 'Governance' },
-  { id: 'settings', label: 'Settings', icon: Settings, section: 'Governance' },
+  { id: 'staff', label: 'Faculty & Admins', icon: ShieldCheck, section: 'Governance', minRole: 'super_admin' },
+  { id: 'settings', label: 'Settings', icon: Settings, section: 'Governance', minRole: 'super_admin' },
 ];
 
 interface PortalLayoutProps {
@@ -84,21 +88,24 @@ export function PortalLayout({
   navItems,
   children,
 }: PortalLayoutProps) {
-  const { profile, isAdmin, logout } = useAuth();
+  const { profile, isAdmin, isSuperAdmin, logout } = useAuth();
   const [mobileOpen, setMobileOpen] = useState(false);
+
+  const staffPortalName = isSuperAdmin ? 'Super Admin Portal' : 'Faculty Portal';
+  const staffDashboardName = isSuperAdmin ? 'Super Admin Dashboard' : 'Faculty Dashboard';
 
   const activeNav = navItems.find((item) => item.id === activeTab);
   const activeLabel =
     activeTab === 'dashboard'
       ? isAdmin
-        ? 'Admin Dashboard'
+        ? staffDashboardName
         : 'Student Dashboard'
       : activeNav?.label || 'Dashboard';
 
   const previousLabel =
     previousTab === 'dashboard'
       ? isAdmin
-        ? 'Admin Dashboard'
+        ? staffDashboardName
         : 'Student Dashboard'
       : navItems.find((item) => item.id === previousTab)?.label || 'Previous Page';
 
@@ -116,8 +123,8 @@ export function PortalLayout({
     []
   );
 
-  const userInitial = (profile?.fullName || (isAdmin ? 'A' : 'S')).slice(0, 1).toUpperCase();
-  const roleBadgeLabel = isAdmin ? 'ADMIN' : 'STUDENT';
+  const userInitial = (profile?.fullName || (isAdmin ? 'F' : 'S')).slice(0, 1).toUpperCase();
+  const roleBadgeLabel = isSuperAdmin ? 'SUPER ADMIN' : isAdmin ? 'FACULTY' : 'STUDENT';
 
   const SidebarContent = (
     <div
@@ -280,7 +287,7 @@ export function PortalLayout({
                   onClick={() => onSelectTab('dashboard')}
                   className="hover:text-blue-600 transition-colors cursor-pointer"
                 >
-                  {isAdmin ? 'Admin Portal' : 'Student Portal'}
+                  {isAdmin ? staffPortalName : 'Student Portal'}
                 </button>
               </div>
               <h1 className="font-display text-base sm:text-lg font-bold text-slate-900 truncate leading-tight">
@@ -302,9 +309,9 @@ export function PortalLayout({
 
             <button
               type="button"
-              onClick={() => onSelectTab(isAdmin ? 'settings' : 'profile')}
+              onClick={() => onSelectTab(isSuperAdmin ? 'settings' : isAdmin ? 'dashboard' : 'profile')}
               className="cursor-pointer hidden sm:flex items-center gap-2.5 pl-1 pr-1.5 py-1 rounded-full hover:bg-slate-50 transition-colors text-right"
-              title={isAdmin ? 'Open Settings' : 'Open Profile'}
+              title={isSuperAdmin ? 'Open Settings' : isAdmin ? 'Faculty Dashboard' : 'Open Profile'}
             >
               <div>
                 <div className="text-xs font-semibold text-slate-900 leading-tight">

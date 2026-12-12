@@ -26,7 +26,7 @@ export interface PostgresPortalStateSnapshot {
   users: Array<{
     uid: string;
     email: string;
-    role: 'student' | 'admin';
+    role: 'student' | 'admin' | 'super_admin';
     passwordHash: string;
     isDemo?: boolean;
     createdAt: string;
@@ -492,7 +492,7 @@ export async function loadPortalStateFromPostgres(): Promise<PostgresPortalState
   const usersRes = await pool.query<{
     uid: string;
     email: string;
-    role: 'student' | 'admin';
+    role: 'student' | 'admin' | 'super_admin';
     password_hash: string;
     is_demo: boolean;
     created_at: string;
@@ -555,7 +555,7 @@ export async function loadPortalStateFromPostgres(): Promise<PostgresPortalState
     users: usersRes.rows.map((u) => ({
       uid: u.uid,
       email: u.email,
-      role: u.role === 'admin' ? 'admin' : 'student',
+      role: u.role === 'super_admin' ? 'super_admin' : u.role === 'admin' ? 'admin' : 'student',
       passwordHash: u.password_hash,
       isDemo: Boolean(u.is_demo),
       createdAt: u.created_at,

@@ -428,3 +428,88 @@ export async function updateCertificateStatus(
     body: JSON.stringify({ status }),
   });
 }
+
+export async function updateCertificateDetails(
+  certificateId: string,
+  updates: Partial<{
+    studentName: string;
+    internshipTitle: string;
+    duration: string;
+    completionDate: string;
+    organizationName: string;
+    authorizedSignatory: string;
+    verificationUrl: string;
+    status: 'Issued' | 'Revoked';
+  }>
+): Promise<Certificate> {
+  const res = await apiFetch<{ certificate: Certificate }>(
+    `/api/admin/certificates/${encodeURIComponent(certificateId)}`,
+    {
+      method: 'PUT',
+      body: JSON.stringify(updates),
+    }
+  );
+  return res.certificate;
+}
+
+// --- Super Admin Staff Governance ---
+
+export interface StaffAccountSummary {
+  uid: string;
+  fullName: string;
+  email: string;
+  role: 'admin' | 'super_admin';
+  degree: string;
+  phoneNumber: string;
+  internshipStatus: UserProfile['internshipStatus'];
+  isDemo?: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export async function fetchStaffAccounts(): Promise<StaffAccountSummary[]> {
+  const res = await apiFetch<{ staff: StaffAccountSummary[] }>('/api/super-admin/staff');
+  return res.staff || [];
+}
+
+export async function createStaffAccount(params: {
+  fullName: string;
+  email: string;
+  password: string;
+  role: 'admin' | 'super_admin';
+  title?: string;
+  phoneNumber?: string;
+}): Promise<StaffAccountSummary> {
+  const res = await apiFetch<{ staff: StaffAccountSummary }>('/api/super-admin/staff', {
+    method: 'POST',
+    body: JSON.stringify(params),
+  });
+  return res.staff;
+}
+
+export async function updateStaffAccount(
+  uid: string,
+  updates: {
+    fullName?: string;
+    title?: string;
+    phoneNumber?: string;
+    role?: 'admin' | 'super_admin';
+    internshipStatus?: 'Active' | 'Suspended';
+    newPassword?: string;
+  }
+): Promise<StaffAccountSummary> {
+  const res = await apiFetch<{ staff: StaffAccountSummary }>(
+    `/api/super-admin/staff/${encodeURIComponent(uid)}`,
+    {
+      method: 'PUT',
+      body: JSON.stringify(updates),
+    }
+  );
+  return res.staff;
+}
+
+export async function deleteStaffAccount(uid: string): Promise<void> {
+  await apiFetch(`/api/super-admin/staff/${encodeURIComponent(uid)}`, {
+    method: 'DELETE',
+  });
+}

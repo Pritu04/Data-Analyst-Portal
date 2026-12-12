@@ -43,7 +43,7 @@ import { WorkbookData } from '../../lib/excelFormulaEngine';
 import { downloadPortalFile, uploadPortalFile } from '../../lib/fileUpload';
 import { ExcelPreset, ExcelSimulator } from '../ExcelSimulator';
 import { LessonMarkdownRenderer } from '../ui/LessonMarkdownRenderer';
-import { EmptyState, StatusTag } from '../ui/PortalPrimitives';
+import { EmptyState, StatusTag, SubmissionHistoryTimeline } from '../ui/PortalPrimitives';
 import { LessonNotesPanel } from './LessonNotesPanel';
 import { ModuleStepBar } from './ModuleStepBar';
 
@@ -1490,7 +1490,10 @@ export function StudentExcelCourseView({
                                 : 'bg-slate-50 text-slate-700 border-slate-200 hover:border-slate-300'
                             }`}
                           >
-                            Lab {idx + 1}: {asgn.title.replace(/^Excel Assignment \d+:\s*/, '')}
+                            {asgn.assignmentScope === 'chapter'
+                              ? `Chapter Lab ${idx + 1}: `
+                              : `Lab ${idx + 1}: `}
+                            {asgn.title.replace(/^Excel Assignment \d+:\s*/, '')}
                             {sub?.status === 'Evaluated' ? ' ✓' : ''}
                           </button>
                         );
@@ -1505,7 +1508,9 @@ export function StudentExcelCourseView({
                       <div>
                         <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 mb-1 tabular-nums">
                           <span className="font-mono font-semibold text-indigo-700">
-                            Linked Excel Assignment
+                            {linkedAssignment.assignmentScope === 'chapter' || linkedAssignment.lessonId
+                              ? `Chapter-wise${linkedAssignment.lessonTitle ? ` · ${linkedAssignment.lessonTitle}` : ''}`
+                              : 'Module-wise Excel Assignment'}
                           </span>
                           <span>·</span>
                           <span className="inline-flex items-center gap-1">
@@ -1569,6 +1574,8 @@ export function StudentExcelCourseView({
                         )}
                       </div>
                     )}
+
+                    {linkedSubmission && <SubmissionHistoryTimeline submission={linkedSubmission} />}
 
                     {linkedAssignment.submissionsEnabled &&
                       linkedSubmission?.status !== 'Evaluated' && (

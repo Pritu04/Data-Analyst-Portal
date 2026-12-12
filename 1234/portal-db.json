@@ -15,6 +15,14 @@
       "passwordHash": "73d9b58dcdded575061e827bceecf4bb:d209eb26cafb7c689571f10dbd52d502bee25dde83186a37ef52f272413c2ad0653e16def3d55e50211ac35f139bd14ad445c4e7b0b89cbbf46304ccb6d16fe3",
       "isDemo": true,
       "createdAt": "2026-12-09T10:00:26.179Z"
+    },
+    {
+      "uid": "demo_super_admin_01",
+      "email": "demo.superadmin@datacraft.academy",
+      "role": "super_admin",
+      "passwordHash": "6a7ca85f87d7c690a3a280a95415a550:c14da8d87fa6166a8c9225cce6d95b3eb6fb38a3b864ac5619e2434b74e44af7615229f0345a0e43951534a52f0778eb03d3a328666c250a82987dbdd6f8b67b",
+      "isDemo": true,
+      "createdAt": "2026-12-12T06:41:59.302Z"
     }
   ],
   "profiles": [
@@ -47,6 +55,21 @@
       "programId": "prog_data_analyst_2026",
       "createdAt": "2026-12-09T10:00:26.179Z",
       "updatedAt": "2026-12-09T10:00:26.179Z"
+    },
+    {
+      "id": "demo_super_admin_01",
+      "uid": "demo_super_admin_01",
+      "fullName": "Program Director (Super Admin)",
+      "email": "demo.superadmin@datacraft.academy",
+      "phoneNumber": "Not provided",
+      "collegeName": "DataCraft Analytics Academy",
+      "degree": "Super Administrator",
+      "graduationYear": 2026,
+      "role": "super_admin",
+      "internshipStatus": "Active",
+      "programId": "prog_data_analyst_2026",
+      "createdAt": "2026-12-12T06:41:59.302Z",
+      "updatedAt": "2026-12-12T06:41:59.302Z"
     }
   ],
   "programs": [
@@ -144,8 +167,10 @@
       "practicalExercise": "Classify 10 real business scenarios into Descriptive, Diagnostic, Predictive, or Prescriptive analytics and document their required data sources.",
       "orderIndex": 1,
       "isPublished": true,
+      "facultyCompleted": true,
+      "facultyCompletedAt": "2026-12-11T10:00:00.000Z",
       "createdAt": "2026-12-09T09:34:53.513Z",
-      "updatedAt": "2026-12-09T09:34:53.513Z"
+      "updatedAt": "2026-12-12T06:31:04.424Z"
     },
     {
       "id": "mod_m02",
@@ -6090,8 +6115,80 @@
       "createdAt": "2026-12-09T09:34:53.513Z"
     }
   ],
-  "assignmentSubmissions": [],
-  "evaluations": [],
+  "assignmentSubmissions": [
+    {
+      "id": "asgn_1797055623171_bd6873fe_demo_student_01",
+      "assignmentId": "asgn_1797055623171_bd6873fe",
+      "studentUid": "demo_student_01",
+      "studentName": "Aarav Sharma (Demo)",
+      "status": "Evaluated",
+      "fileName": "final_v2.xlsx",
+      "fileUrl": "/api/files/final_v2.xlsx",
+      "fileType": "application/vnd.ms-excel",
+      "fileSize": 2048,
+      "notes": "Final completed submission",
+      "submittedAt": "2026-12-12T06:07:03.182Z",
+      "completedAt": "2026-12-12T06:07:03.192Z",
+      "updatedAt": "2026-12-12T06:07:03.220Z",
+      "submissionHistory": [
+        {
+          "id": "hist_1797055623183_f7f248b0",
+          "status": "In Progress",
+          "fileName": "draft_v1.xlsx",
+          "fileUrl": "/api/files/draft_v1.xlsx",
+          "fileType": "application/vnd.ms-excel",
+          "fileSize": 1024,
+          "notes": "Initial draft upload",
+          "timestamp": "2026-12-12T06:07:03.182Z",
+          "eventType": "draft",
+          "actorUid": "demo_student_01"
+        },
+        {
+          "id": "hist_1797055623192_bb9dd5fe",
+          "status": "Submitted",
+          "fileName": "final_v2.xlsx",
+          "fileUrl": "/api/files/final_v2.xlsx",
+          "fileType": "application/vnd.ms-excel",
+          "fileSize": 2048,
+          "notes": "Final completed submission",
+          "timestamp": "2026-12-12T06:07:03.192Z",
+          "eventType": "submitted",
+          "actorUid": "demo_student_01"
+        },
+        {
+          "id": "hist_1797055623221_0964023e",
+          "status": "Evaluated",
+          "fileName": "final_v2.xlsx",
+          "fileUrl": "/api/files/final_v2.xlsx",
+          "fileType": "application/vnd.ms-excel",
+          "fileSize": 2048,
+          "notes": "Final completed submission",
+          "timestamp": "2026-12-12T06:07:03.220Z",
+          "eventType": "evaluated",
+          "marks": 92,
+          "maxMarks": 100,
+          "feedback": "Excellent chapter analysis!",
+          "actorUid": "demo_admin_01"
+        }
+      ]
+    }
+  ],
+  "evaluations": [
+    {
+      "id": "eval_asgn_1797055623171_bd6873fe_demo_student_01",
+      "targetType": "assignment",
+      "targetId": "asgn_1797055623171_bd6873fe",
+      "submissionId": "asgn_1797055623171_bd6873fe_demo_student_01",
+      "studentUid": "demo_student_01",
+      "marks": 92,
+      "maxMarks": 100,
+      "feedback": "Excellent chapter analysis!",
+      "decision": "Evaluated",
+      "evaluatorUid": "demo_admin_01",
+      "evaluatedAt": "2026-12-12T06:07:03.220Z",
+      "updatedAt": "2026-12-12T06:07:03.220Z"
+    }
+  ],
   "projects": [
     {
       "id": "proj_v2_01_excel_sales_dashboard",
@@ -10177,11 +10274,11 @@
       "studentUid": "demo_student_01",
       "displayName": "Aarav Sharma (Demo)",
       "completedLessons": 4,
-      "evaluatedAssignments": 0,
-      "totalAssignmentMarks": 0,
-      "avgAssignmentScore": 0,
+      "evaluatedAssignments": 1,
+      "totalAssignmentMarks": 92,
+      "avgAssignmentScore": 92,
       "isActive": true,
-      "updatedAt": "2026-12-09T09:42:12.252Z"
+      "updatedAt": "2026-12-12T06:07:03.221Z"
     }
   ],
   "meta": {

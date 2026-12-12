@@ -34,6 +34,7 @@ import {
   AdminLessonsView,
   AdminSyllabusView,
 } from './components/admin/AdminSyllabusLessonsView';
+import { AdminTeachingReaderView } from './components/admin/AdminTeachingReaderView';
 import {
   AdminAssignmentsView,
   AdminSubmissionsView,
@@ -48,7 +49,9 @@ import {
   AdminReportsView,
   AdminSettingsView,
 } from './components/admin/AdminGovernanceViews';
+import { AdminStaffView } from './components/admin/AdminStaffView';
 import * as portalService from './lib/portalService';
+import type { StaffAccountSummary } from './lib/portalService';
 import { syncDetailedTextCurriculum } from './lib/seedData';
 import {
   Announcement,
@@ -73,7 +76,7 @@ import {
 } from './types/portal';
 
 function PortalWorkspace() {
-  const { currentUser, profile, authReady, isAdmin, refreshProfile } = useAuth();
+  const { currentUser, profile, authReady, isAdmin, isSuperAdmin, refreshProfile } = useAuth();
 
   const urlParams = new URLSearchParams(window.location.search);
   const initialVerifyId = urlParams.get('verify') || '';
@@ -81,6 +84,10 @@ function PortalWorkspace() {
   const [showVerifyPage, setShowVerifyPage] = useState(Boolean(initialVerifyId));
   const [activeTab, setActiveTab] = useState('dashboard');
   const [tabHistory, setTabHistory] = useState<string[]>([]);
+  const [teachingTarget, setTeachingTarget] = useState<{
+    moduleId?: string;
+    lessonId?: string;
+  } | null>(null);
 
   const navigateToTab = useCallback(
     (nextTab: string) => {
@@ -134,6 +141,22 @@ function PortalWorkspace() {
   const [announcements, setAnnouncements] = useState<Announcement[]>([]);
   const [certificates, setCertificates] = useState<Certificate[]>([]);
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
+  const [staffAccounts, setStaffAccounts] = useState<StaffAccountSummary[]>([]);
+  const [loadingStaff, setLoadingStaff] = useState(false);
+
+  const loadStaffAccounts = useCallback(async () => {
+    if (!currentUser || !isSuperAdmin) {
+      setStaffAccounts([]);
+      return;
+    }
+    setLoadingStaff(true);
+    try {
+      const list = await portalService.fetchStaffAccounts();
+      setStaffAccounts(list);
+    } finally {
+      setLoadingStaff(false);
+    }
+  }, [currentUser, isSuperAdmin]);
 
   const loadPortalData = useCallback(async () => {
     if (!currentUser || !profile) return;
@@ -160,12 +183,18 @@ function PortalWorkspace() {
       setCertificates(data.certificates);
       setStudents(data.students);
       setLeaderboard(data.leaderboard);
+      if (isSuperAdmin) {
+        const list = await portalService.fetchStaffAccounts().catch(() => []);
+        setStaffAccounts(list);
+      } else {
+        setStaffAccounts([]);
+      }
     } catch (err) {
       setDataError(err instanceof Error ? err.message : 'Unable to load portal data.');
     } finally {
       setLoadingData(false);
     }
-  }, [currentUser, profile]);
+  }, [currentUser, profile, isSuperAdmin]);
 
   const handleSaveLessonNote = useCallback(
     async (params: {
@@ -227,7 +256,9 @@ function PortalWorkspace() {
     return <AuthPortal onOpenVerify={() => setShowVerifyPage(true)} />;
   }
 
-  const navItems = isAdmin ? ADMIN_NAV_ITEMS : STUDENT_NAV_ITEMS;
+  const navItems = isAdmin
+    ? ADMIN_NAV_ITEMS.filter((item) => item.minRole !== 'super_admin' || isSuperAdmin)
+    : STUDENT_NAV_ITEMS;
 
   // Derived student metrics for Certificate eligibility view
   const completedLessonIds = new Set(
@@ -299,15 +330,23 @@ function PortalWorkspace() {
               students={students}
               lessons={lessons}
               lessonProgress={lessonProgress}
+              assignments={assignments}
               assignmentSubmissions={assignmentSubmissions}
+              evaluations={evaluations}
+              certificates={certificates}
               quizAttempts={quizAttempts}
               onChangeStatus={async (uid, status) => {
                 await portalService.adminUpdateStudentStatus(uid, status);
                 await loadPortalData();
               }}
+              onUpdateCertificate={async (certId, updates) => {
+                const updated = await portalService.updateCertificateDetails(certId, updates);
+                await loadPortalData();
+                return updated;
+              }}
             />
           )}
-          {activeTab === 'programs' && (
+          {activeTab === 'programs' && isSuperAdmin && (
             <AdminProgramsView
               programs={programs}
               onSaveProgram={async (prog, id) => {
@@ -316,9 +355,39 @@ function PortalWorkspace() {
               }}
             />
           )}
+          {activeTab === 'teaching' && (
+            <AdminTeachingReaderView
+              modules={modules}
+              lessons={lessons}
+              resources={resources}
+              assignments={assignments}
+              assignmentFiles={assignmentFiles}
+              students={students}
+              initialModuleId={teachingTarget?.moduleId}
+              initialLessonId={teachingTarget?.lessonId}
+              onSaveModule={async (mod, id) => {
+                await portalService.saveModule(mod, id);
+                await loadPortalData();
+              }}
+              onSaveAssignment={async (asgn, id) => {
+                const savedId = await portalService.saveAssignment(asgn, id);
+                await loadPortalData();
+                return savedId;
+              }}
+              onAttachAssignmentFile={async (file) => {
+                await portalService.createAssignmentFile(file);
+                await loadPortalData();
+              }}
+              onOpenManageSyllabus={() => navigateToTab('syllabus')}
+              onOpenLessonEditor={() => navigateToTab('lessons')}
+            />
+          )}
           {activeTab === 'syllabus' && (
             <AdminSyllabusView
               modules={modules}
+              lessons={lessons}
+              assignments={assignments}
+              students={students}
               onSaveModule={async (mod, id) => {
                 await portalService.saveModule(mod, id);
                 await loadPortalData();
@@ -326,6 +395,31 @@ function PortalWorkspace() {
               onDeleteModule={async (id) => {
                 await portalService.deleteModule(id);
                 await loadPortalData();
+              }}
+              onSaveLesson={async (les, id) => {
+                await portalService.saveLesson(les, id);
+                await loadPortalData();
+              }}
+              onDeleteLesson={async (id) => {
+                await portalService.deleteLesson(id);
+                await loadPortalData();
+              }}
+              onSaveAssignment={async (asgn, id) => {
+                const savedId = await portalService.saveAssignment(asgn, id);
+                await loadPortalData();
+                return savedId;
+              }}
+              onDeleteAssignment={async (id) => {
+                await portalService.deleteAssignment(id);
+                await loadPortalData();
+              }}
+              onAttachAssignmentFile={async (file) => {
+                await portalService.createAssignmentFile(file);
+                await loadPortalData();
+              }}
+              onOpenTeachingMode={(moduleId, lessonId) => {
+                setTeachingTarget({ moduleId, lessonId });
+                navigateToTab('teaching');
               }}
             />
           )}
@@ -350,6 +444,10 @@ function PortalWorkspace() {
                 await portalService.deleteLessonResource(id);
                 await loadPortalData();
               }}
+              onOpenTeachingMode={(moduleId, lessonId) => {
+                setTeachingTarget({ moduleId, lessonId });
+                navigateToTab('teaching');
+              }}
             />
           )}
           {activeTab === 'assignments' && (
@@ -357,6 +455,7 @@ function PortalWorkspace() {
               assignments={assignments}
               assignmentFiles={assignmentFiles}
               modules={modules}
+              lessons={lessons}
               students={students}
               onSaveAssignment={async (asgn, id) => {
                 const savedId = await portalService.saveAssignment(asgn, id);
@@ -451,6 +550,7 @@ function PortalWorkspace() {
               projectSubmissions={projectSubmissions}
               certificates={certificates}
               adminUid={currentUser.uid}
+              canManageStatus={isSuperAdmin}
               onIssueCertificate={async (params) => {
                 await portalService.issueCertificate(params);
                 await loadPortalData();
@@ -458,6 +558,11 @@ function PortalWorkspace() {
               onToggleCertificateStatus={async (certId, status) => {
                 await portalService.updateCertificateStatus(certId, status);
                 await loadPortalData();
+              }}
+              onUpdateCertificate={async (certId, updates) => {
+                const updated = await portalService.updateCertificateDetails(certId, updates);
+                await loadPortalData();
+                return updated;
               }}
             />
           )}
@@ -475,7 +580,26 @@ function PortalWorkspace() {
               quizAttempts={quizAttempts}
             />
           )}
-          {activeTab === 'settings' && (
+          {activeTab === 'staff' && isSuperAdmin && (
+            <AdminStaffView
+              currentUserUid={currentUser.uid}
+              staff={staffAccounts}
+              loading={loadingStaff}
+              onCreateStaff={async (params) => {
+                await portalService.createStaffAccount(params);
+                await loadStaffAccounts();
+              }}
+              onUpdateStaff={async (uid, updates) => {
+                await portalService.updateStaffAccount(uid, updates);
+                await loadStaffAccounts();
+              }}
+              onDeleteStaff={async (uid) => {
+                await portalService.deleteStaffAccount(uid);
+                await loadStaffAccounts();
+              }}
+            />
+          )}
+          {activeTab === 'settings' && isSuperAdmin && (
             <AdminSettingsView
               onSeedCurriculum={async () => {
                 const res = await syncDetailedTextCurriculum(currentUser.uid);
@@ -786,6 +910,7 @@ function PortalWorkspace() {
               assignmentFiles={assignmentFiles}
               submissions={assignmentSubmissions}
               evaluations={evaluations}
+              lessons={lessons}
               onSubmitAssignment={async (params) => {
                 await portalService.submitAssignmentWork({
                   ...params,

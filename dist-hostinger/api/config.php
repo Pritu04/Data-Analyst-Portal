@@ -16,6 +16,15 @@ return [
     // If empty, a 64-char secret is auto-generated in data/.session-secret.
     'SESSION_SECRET' => '',
 
+    // Optional SMTP settings for verification code emails (e.g. smtp.hostinger.com).
+    // When empty, PHP falls back to built-in mail() using no-reply@<your-domain>.
+    'SMTP_HOST' => '',
+    'SMTP_PORT' => 465,
+    'SMTP_SECURE' => 'ssl', // 'ssl' (port 465) or 'tls' (port 587)
+    'SMTP_USER' => '',
+    'SMTP_PASS' => '',
+    'SMTP_FROM' => '',
+
     // Writable storage directories (blocked from direct web access via .htaccess).
     'DATA_DIR' => __DIR__ . '/../data',
     'UPLOADS_DIR' => __DIR__ . '/../uploads',

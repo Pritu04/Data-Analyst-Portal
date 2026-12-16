@@ -500,7 +500,7 @@ export function AuthPortal({ onOpenVerify }: AuthPortalProps) {
                       ? selectedRole === 'super_admin' && adminStatus.superAdminCount === 0
                         ? 'Create the primary Super Admin account to unlock portal approvals and cohort governance.'
                         : 'Access your syllabus modules, interactive labs, projects, and certificate tracker.'
-                      : 'Submit a password reset request to the Super Admin or enter the verification code issued to you.'}
+                      : 'Super Admins receive a 6-character code on their registered email; Students and Faculty request a code from the Super Admin.'}
                 </p>
               </div>
 
@@ -963,7 +963,7 @@ export function AuthPortal({ onOpenVerify }: AuthPortalProps) {
 
                       <div>
                         <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                          6-Character Verification Code (from Super Admin)
+                          6-Character Verification Code (from Email or Super Admin)
                         </label>
                         <input
                           type="text"

@@ -325,6 +325,270 @@ function timing_safe_string_equal(string $a, string $b): bool
     return hash_equals(hash('sha256', $a, true), hash('sha256', $b, true));
 }
 
+function sanitize_email_header_value(string $raw): string
+{
+    return trim((string)preg_replace('/[\r\n\0]+/', '', $raw));
+}
+
+function smtp_read_response($fp): array
+{
+    $lines = '';
+    $code = 0;
+    while (!feof($fp)) {
+        $line = fgets($fp, 2048);
+        if ($line === false) {
+            break;
+        }
+        $lines .= $line;
+        if (preg_match('/^(\d{3})([\s-])/', $line, $matches)) {
+            $code = (int)$matches[1];
+            if ($matches[2] === ' ') {
+                break;
+            }
+        } else {
+            break;
+        }
+    }
+    return [$code, trim($lines)];
+}
+
+function smtp_send_command($fp, string $command, array $expectedCodes): array
+{
+    fwrite($fp, $command . "\r\n");
+    [$code, $msg] = smtp_read_response($fp);
+    return [in_array($code, $expectedCodes, true), $code, $msg];
+}
+
+function send_smtp_mail(
+    string $host,
+    int $port,
+    string $secure,
+    string $user,
+    string $pass,
+    string $fromEmail,
+    string $toEmail,
+    string $subject,
+    string $headersBlock,
+    string $mimeBody
+): array {
+    $cleanHost = preg_replace('/[^a-zA-Z0-9.\-]/', '', $host) ?: '';
+    if ($cleanHost === '' || $port <= 0 || $port > 65535) {
+        return ['sent' => false, 'error' => 'Invalid SMTP host or port.'];
+    }
+
+    $protocol = ($secure === 'ssl' || $port === 465) ? 'ssl' : 'tcp';
+    $remote = "{$protocol}://{$cleanHost}:{$port}";
+    $context = stream_context_create([
+        'ssl' => [
+            'verify_peer' => true,
+            'verify_peer_name' => true,
+            'allow_self_signed' => false,
+        ],
+    ]);
+
+    $errno = 0;
+    $errstr = '';
+    $fp = @stream_socket_client($remote, $errno, $errstr, 12, STREAM_CLIENT_CONNECT, $context);
+    if (!$fp) {
+        return ['sent' => false, 'error' => "SMTP connection failed ({$errno}): {$errstr}"];
+    }
+
+    stream_set_timeout($fp, 12);
+
+    try {
+        [$greetCode, $greetMsg] = smtp_read_response($fp);
+        if ($greetCode !== 220) {
+            return ['sent' => false, 'error' => "SMTP greeting failed: {$greetMsg}"];
+        }
+
+        $ehloHost = preg_replace('/[^a-zA-Z0-9.\-]/', '', (string)($_SERVER['HTTP_HOST'] ?? 'localhost')) ?: 'localhost';
+        [$ok, , $msg] = smtp_send_command($fp, "EHLO {$ehloHost}", [250]);
+        if (!$ok) {
+            return ['sent' => false, 'error' => "SMTP EHLO failed: {$msg}"];
+        }
+
+        if ($protocol === 'tcp' && ($secure === 'tls' || $secure === 'starttls' || $port === 587)) {
+            [$okTls, , $tlsMsg] = smtp_send_command($fp, 'STARTTLS', [220]);
+            if (!$okTls) {
+                return ['sent' => false, 'error' => "SMTP STARTTLS failed: {$tlsMsg}"];
+            }
+            $cryptoMethod = defined('STREAM_CRYPTO_METHOD_TLSv1_3_CLIENT')
+                ? (STREAM_CRYPTO_METHOD_TLSv1_2_CLIENT | STREAM_CRYPTO_METHOD_TLSv1_3_CLIENT)
+                : STREAM_CRYPTO_METHOD_TLSv1_2_CLIENT;
+            if (!@stream_socket_enable_crypto($fp, true, $cryptoMethod)) {
+                return ['sent' => false, 'error' => 'Failed to negotiate TLS encryption with SMTP server.'];
+            }
+            [$okEhlo2, , $msg2] = smtp_send_command($fp, "EHLO {$ehloHost}", [250]);
+            if (!$okEhlo2) {
+                return ['sent' => false, 'error' => "SMTP post-TLS EHLO failed: {$msg2}"];
+            }
+        }
+
+        [$okAuth, , $authMsg] = smtp_send_command($fp, 'AUTH LOGIN', [334]);
+        if (!$okAuth) {
+            return ['sent' => false, 'error' => "SMTP AUTH LOGIN failed: {$authMsg}"];
+        }
+        [$okUser, , $userMsg] = smtp_send_command($fp, base64_encode($user), [334]);
+        if (!$okUser) {
+            return ['sent' => false, 'error' => "SMTP username rejected: {$userMsg}"];
+        }
+        [$okPass, , $passMsg] = smtp_send_command($fp, base64_encode($pass), [235]);
+        if (!$okPass) {
+            return ['sent' => false, 'error' => "SMTP authentication failed: {$passMsg}"];
+        }
+
+        [$okFrom, , $fromMsg] = smtp_send_command($fp, "MAIL FROM:<{$fromEmail}>", [250]);
+        if (!$okFrom) {
+            return ['sent' => false, 'error' => "SMTP MAIL FROM rejected: {$fromMsg}"];
+        }
+        [$okTo, , $toMsg] = smtp_send_command($fp, "RCPT TO:<{$toEmail}>", [250, 251]);
+        if (!$okTo) {
+            return ['sent' => false, 'error' => "SMTP RCPT TO rejected: {$toMsg}"];
+        }
+        [$okData, , $dataMsg] = smtp_send_command($fp, 'DATA', [354]);
+        if (!$okData) {
+            return ['sent' => false, 'error' => "SMTP DATA rejected: {$dataMsg}"];
+        }
+
+        $encodedSubject = '=?UTF-8?B?' . base64_encode($subject) . '?=';
+        $rawMessage = "To: <{$toEmail}>\r\n"
+            . "Subject: {$encodedSubject}\r\n"
+            . $headersBlock . "\r\n\r\n"
+            . $mimeBody;
+        $normalized = str_replace(["\r\n", "\r"], "\n", $rawMessage);
+        $crlfMessage = str_replace("\n", "\r\n", $normalized);
+        $stuffed = (string)preg_replace('/^\./m', '..', $crlfMessage);
+
+        fwrite($fp, $stuffed . "\r\n.\r\n");
+        [$sendCode, $sendMsg] = smtp_read_response($fp);
+        @fwrite($fp, "QUIT\r\n");
+
+        if ($sendCode !== 250) {
+            return ['sent' => false, 'error' => "SMTP message send failed: {$sendMsg}"];
+        }
+        return ['sent' => true];
+    } finally {
+        @fclose($fp);
+    }
+}
+
+function send_password_reset_code_email(string $toEmail, string $fullName, string $resetCode, string $roleLabel): array
+{
+    $cleanTo = sanitize_email_header_value($toEmail);
+    if (!filter_var($cleanTo, FILTER_VALIDATE_EMAIL)) {
+        return ['sent' => false, 'smtpConfigured' => false, 'error' => 'Invalid recipient email address.'];
+    }
+
+    $smtpHost = trim((string)cfg('SMTP_HOST', ''));
+    $smtpUser = trim((string)cfg('SMTP_USER', ''));
+    $smtpPass = (string)cfg('SMTP_PASS', '');
+    $smtpPort = (int)cfg('SMTP_PORT', 465);
+    if ($smtpPort <= 0) {
+        $smtpPort = 465;
+    }
+    $smtpSecure = strtolower(trim((string)cfg('SMTP_SECURE', $smtpPort === 465 ? 'ssl' : 'tls')));
+
+    $rawHost = strtolower(trim((string)($_SERVER['HTTP_HOST'] ?? '')));
+    $cleanDomain = preg_replace('/:\d+$/', '', $rawHost);
+    $cleanDomain = preg_replace('/[^a-z0-9.\-]/', '', (string)$cleanDomain);
+    $defaultFrom = ($cleanDomain && str_contains($cleanDomain, '.'))
+        ? "no-reply@{$cleanDomain}"
+        : 'no-reply@datacraft.academy';
+
+    $configuredFrom = sanitize_email_header_value((string)cfg('SMTP_FROM', ''));
+    $fromEmail = filter_var($configuredFrom, FILTER_VALIDATE_EMAIL)
+        ? $configuredFrom
+        : (filter_var($smtpUser, FILTER_VALIDATE_EMAIL) ? $smtpUser : $defaultFrom);
+
+    $cleanName = sanitize_email_header_value($fullName !== '' ? $fullName : 'Portal Administrator');
+    $safeNameHtml = htmlspecialchars($cleanName, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+    $safeRoleHtml = htmlspecialchars($roleLabel, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+    $safeEmailHtml = htmlspecialchars($cleanTo, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+    $safeCodeHtml = htmlspecialchars($resetCode, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+
+    $subject = 'Data Analyst Portal - Password Reset Verification Code';
+
+    $textBody = implode("\r\n", [
+        "Hello {$cleanName},",
+        '',
+        "A password reset was requested for your {$roleLabel} account ({$cleanTo}).",
+        '',
+        "Your 6-character verification code is: {$resetCode}",
+        '',
+        'This code expires in 30 minutes.',
+        'Open the portal "Forgot password?" -> "2. Enter Reset Code" screen and enter this code along with your new password.',
+        '',
+        'If you did not request this reset, you can safely ignore this email.',
+    ]);
+
+    $htmlBody = '<div style="font-family: Arial, sans-serif; max-width: 520px; margin: 0 auto; color: #0f172a; line-height: 1.6;">'
+        . '<h2 style="color: #1649c8; margin-bottom: 8px;">Password Reset Verification Code</h2>'
+        . "<p>Hello {$safeNameHtml},</p>"
+        . "<p>A password reset was requested for your <strong>{$safeRoleHtml}</strong> account ({$safeEmailHtml}).</p>"
+        . '<div style="margin: 20px 0; padding: 16px 20px; background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 10px; text-align: center;">'
+        . '<div style="font-size: 12px; text-transform: uppercase; letter-spacing: 0.08em; color: #1e40af; font-weight: bold;">Verification Code</div>'
+        . "<div style=\"font-size: 28px; font-family: monospace; font-weight: bold; letter-spacing: 6px; color: #0f172a; margin-top: 6px;\">{$safeCodeHtml}</div>"
+        . '</div>'
+        . '<p style="font-size: 13px; color: #475569;">This code expires in <strong>30 minutes</strong>. Enter it under <strong>Forgot password? &rarr; 2. Enter Reset Code</strong> to set your new password.</p>'
+        . '<p style="font-size: 12px; color: #64748b;">If you did not request this reset, please ignore this email.</p>'
+        . '</div>';
+
+    $boundary = '=_PortalReset_' . bin2hex(random_bytes(8));
+    $headersBlock = implode("\r\n", [
+        "From: Data Analyst Portal <{$fromEmail}>",
+        "Reply-To: {$fromEmail}",
+        'MIME-Version: 1.0',
+        "Content-Type: multipart/alternative; boundary=\"{$boundary}\"",
+    ]);
+
+    $mimeBody = "--{$boundary}\r\n"
+        . "Content-Type: text/plain; charset=UTF-8\r\n"
+        . "Content-Transfer-Encoding: base64\r\n\r\n"
+        . chunk_split(base64_encode($textBody)) . "\r\n"
+        . "--{$boundary}\r\n"
+        . "Content-Type: text/html; charset=UTF-8\r\n"
+        . "Content-Transfer-Encoding: base64\r\n\r\n"
+        . chunk_split(base64_encode($htmlBody)) . "\r\n"
+        . "--{$boundary}--\r\n";
+
+    $smtpConfigured = ($smtpHost !== '' && $smtpUser !== '' && $smtpPass !== '');
+    if ($smtpConfigured) {
+        $smtpRes = send_smtp_mail(
+            $smtpHost,
+            $smtpPort,
+            $smtpSecure,
+            $smtpUser,
+            $smtpPass,
+            $fromEmail,
+            $cleanTo,
+            $subject,
+            $headersBlock,
+            $mimeBody
+        );
+        $smtpRes['smtpConfigured'] = true;
+        return $smtpRes;
+    }
+
+    if (function_exists('mail')) {
+        $encodedSubject = '=?UTF-8?B?' . base64_encode($subject) . '?=';
+        $sent = @mail($cleanTo, $encodedSubject, $mimeBody, $headersBlock, "-f{$fromEmail}");
+        if (!$sent) {
+            $sent = @mail($cleanTo, $encodedSubject, $mimeBody, $headersBlock);
+        }
+        return [
+            'sent' => (bool)$sent,
+            'smtpConfigured' => false,
+            'error' => $sent ? '' : 'PHP mail() could not deliver the verification email.',
+        ];
+    }
+
+    return [
+        'sent' => false,
+        'smtpConfigured' => false,
+        'error' => 'Mail transport unavailable on this PHP server.',
+    ];
+}
+
 // --- Rich Text Sanitizer (mirrors src/lib/richTextSanitizer.ts) ---
 
 function sanitize_link_href(string $rawHref): string
@@ -1410,12 +1674,12 @@ if ($method === 'POST' && $uriPath === '/api/auth/login') {
 
 if ($method === 'POST' && $uriPath === '/api/auth/forgot-password') {
     $body = read_json_body();
-    $result = with_db(function (array &$state, bool &$changed) use ($body) {
+    $Outcome = with_db(function (array &$state, bool &$changed) use ($body) {
         $email = normalize_email((string)($body['email'] ?? ''));
         if (!preg_match('/^[^\s@]+@[^\s@]+\.[^\s@]+$/', $email)) {
             send_error(400, 'Please enter a valid email address.');
         }
-        $genericMessage = 'If an account exists for that email, a password reset request has been sent to the Super Admin. Once the Super Admin shares your 6-character reset code or new password, enter it below.';
+        $genericMessage = 'If an account exists for that email, your reset request has been processed. Super Admins receive a 6-character verification code directly on their registered email; Students and Faculty receive their reset code or new password from the Super Admin.';
 
         $user = null;
         foreach ($state['users'] as $u) {
@@ -1425,7 +1689,7 @@ if ($method === 'POST' && $uriPath === '/api/auth/forgot-password') {
             }
         }
         if (!$user) {
-            return ['ok' => true, 'message' => $genericMessage];
+            return ['response' => ['ok' => true, 'message' => $genericMessage], 'emailTask' => null];
         }
 
         $profile = find_profile_by_uid($state, (string)$user['uid']);
@@ -1443,22 +1707,36 @@ if ($method === 'POST' && $uriPath === '/api/auth/forgot-password') {
             }
         }
 
+        $isSuperAdmin = ($user['role'] ?? '') === 'super_admin';
+        $generatedCode = $isSuperAdmin ? generate_reset_code() : null;
+        $expiresAt = $isSuperAdmin ? gmdate('Y-m-d\TH:i:s.000\Z', time() + 30 * 60) : null;
+        $fallbackName = $isSuperAdmin ? 'Super Administrator' : 'Portal User';
+
         if ($existingIdx >= 0) {
-            $state['passwordResetRequests'][$existingIdx]['fullName'] = $profile['fullName'] ?? ($state['passwordResetRequests'][$existingIdx]['fullName'] ?? 'Portal User');
+            $state['passwordResetRequests'][$existingIdx]['fullName'] = $profile['fullName'] ?? ($state['passwordResetRequests'][$existingIdx]['fullName'] ?? $fallbackName);
             if ($cleanNote !== '') {
                 $state['passwordResetRequests'][$existingIdx]['note'] = $cleanNote;
             }
             $state['passwordResetRequests'][$existingIdx]['requestedAt'] = $now;
+            if ($isSuperAdmin && $generatedCode !== null) {
+                $state['passwordResetRequests'][$existingIdx]['status'] = 'Code Issued';
+                $state['passwordResetRequests'][$existingIdx]['resetCode'] = $generatedCode;
+                $state['passwordResetRequests'][$existingIdx]['expiresAt'] = $expiresAt;
+            }
         } else {
             $newReq = [
                 'id' => make_safe_id('pwr'),
                 'uid' => $user['uid'],
                 'email' => $user['email'],
-                'fullName' => $profile['fullName'] ?? 'Portal User',
+                'fullName' => $profile['fullName'] ?? $fallbackName,
                 'role' => $user['role'],
-                'status' => 'Requested',
+                'status' => $isSuperAdmin ? 'Code Issued' : 'Requested',
                 'requestedAt' => $now,
             ];
+            if ($isSuperAdmin && $generatedCode !== null) {
+                $newReq['resetCode'] = $generatedCode;
+                $newReq['expiresAt'] = $expiresAt;
+            }
             if ($cleanNote !== '') {
                 $newReq['note'] = $cleanNote;
             }
@@ -1466,9 +1744,35 @@ if ($method === 'POST' && $uriPath === '/api/auth/forgot-password') {
         }
 
         $changed = true;
-        return ['ok' => true, 'message' => $genericMessage];
+        $emailTask = ($isSuperAdmin && $generatedCode !== null)
+            ? [
+                'toEmail' => (string)$user['email'],
+                'fullName' => (string)($profile['fullName'] ?? 'Super Administrator'),
+                'resetCode' => $generatedCode,
+                'roleLabel' => 'Super Admin',
+            ]
+            : null;
+
+        return ['response' => ['ok' => true, 'message' => $genericMessage], 'emailTask' => $emailTask];
     }, true);
-    send_json(200, $result);
+
+    if (!empty($Outcome['emailTask']) && is_array($Outcome['emailTask'])) {
+        $task = $Outcome['emailTask'];
+        $dispatch = send_password_reset_code_email(
+            $task['toEmail'],
+            $task['fullName'],
+            $task['resetCode'],
+            $task['roleLabel']
+        );
+        if (empty($dispatch['sent'])) {
+            $hint = !empty($dispatch['smtpConfigured'])
+                ? 'Unable to send verification email via SMTP. Please check your SMTP settings in api/config.php.'
+                : 'Unable to send verification email from the server. Please configure SMTP_HOST, SMTP_USER, and SMTP_PASS (e.g. smtp.hostinger.com) in api/config.php.';
+            send_error(502, $hint);
+        }
+    }
+
+    send_json(200, $Outcome['response']);
 }
 
 if ($method === 'POST' && $uriPath === '/api/auth/reset-password') {
@@ -3670,6 +3974,18 @@ if ($method === 'POST' && preg_match('#^/api/super-admin/password-resets/([^/]+)
         $changed = true;
         return $state['passwordResetRequests'][$idx];
     }, true);
+
+    if (is_array($resetRequest) && !empty($resetRequest['email']) && !empty($resetRequest['resetCode'])) {
+        $rRole = (string)($resetRequest['role'] ?? 'student');
+        $rLabel = $rRole === 'super_admin' ? 'Super Admin' : ($rRole === 'admin' ? 'Faculty / Admin' : 'Student');
+        @send_password_reset_code_email(
+            (string)$resetRequest['email'],
+            (string)($resetRequest['fullName'] ?? 'Portal User'),
+            (string)$resetRequest['resetCode'],
+            $rLabel
+        );
+    }
+
     send_json(200, ['resetRequest' => $resetRequest]);
 }
 

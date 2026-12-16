@@ -42,6 +42,7 @@ import {
   loadPortalStateFromPostgres,
   persistPortalStateToPostgres,
 } from './postgresStorage.ts';
+import { sendPasswordResetCodeEmail } from './mailer.ts';
 
 export interface StoredUser {
   uid: string;
@@ -3150,7 +3151,7 @@ export async function requestPasswordReset(params: {
     throw Object.assign(new Error('Please enter a valid email address.'), { statusCode: 400 });
   }
   const genericMessage =
-    'If an account exists for that email, a password reset request has been sent to the Super Admin. Once the Super Admin shares your 6-character reset code or new password, enter it below.';
+    'If an account exists for that email, your reset request has been processed. Super Admins receive a 6-character verification code directly on their registered email; Students and Faculty receive their reset code or new password from the Super Admin.';
 
   const user = db.users.find((u) => u.email === email);
   if (!user) {
@@ -3167,10 +3168,18 @@ export async function requestPasswordReset(params: {
     (r) => r.uid === user.uid && r.status !== 'Completed'
   );
 
+  const isSuperAdmin = user.role === 'super_admin';
+  const generatedCode = isSuperAdmin ? generateResetCode() : undefined;
+  const expiresAt = isSuperAdmin
+    ? new Date(Date.now() + 30 * 60 * 1000).toISOString()
+    : undefined;
+
   if (existingIdx >= 0) {
     db.passwordResetRequests[existingIdx] = {
       ...db.passwordResetRequests[existingIdx],
       fullName: profile?.fullName || db.passwordResetRequests[existingIdx].fullName,
+      status: isSuperAdmin ? 'Code Issued' : db.passwordResetRequests[existingIdx].status,
+      ...(isSuperAdmin ? { resetCode: generatedCode, expiresAt } : {}),
       note: cleanNote || db.passwordResetRequests[existingIdx].note,
       requestedAt: now,
     };
@@ -3179,15 +3188,32 @@ export async function requestPasswordReset(params: {
       id: makeSafeId('pwr'),
       uid: user.uid,
       email: user.email,
-      fullName: profile?.fullName || 'Portal User',
+      fullName: profile?.fullName || (isSuperAdmin ? 'Super Administrator' : 'Portal User'),
       role: user.role,
-      status: 'Requested',
+      status: isSuperAdmin ? 'Code Issued' : 'Requested',
+      ...(isSuperAdmin ? { resetCode: generatedCode, expiresAt } : {}),
       note: cleanNote || undefined,
       requestedAt: now,
     });
   }
 
   await persistDb(db);
+
+  if (isSuperAdmin && generatedCode) {
+    const dispatch = await sendPasswordResetCodeEmail({
+      toEmail: user.email,
+      fullName: profile?.fullName || 'Super Administrator',
+      resetCode: generatedCode,
+      roleLabel: 'Super Admin',
+    });
+    if (!dispatch.sent && dispatch.smtpConfigured) {
+      throw Object.assign(
+        new Error('Unable to send verification email. Please check your SMTP configuration.'),
+        { statusCode: 502 }
+      );
+    }
+  }
+
   return { ok: true, message: genericMessage };
 }
 
@@ -3210,6 +3236,15 @@ export async function issuePasswordResetCode(requestId: string): Promise<Passwor
   };
   db.passwordResetRequests[idx] = updated;
   await persistDb(db);
+
+  // Best-effort email notification if SMTP/sendmail is available
+  await sendPasswordResetCodeEmail({
+    toEmail: updated.email,
+    fullName: updated.fullName,
+    resetCode: code,
+    roleLabel: updated.role === 'super_admin' ? 'Super Admin' : updated.role === 'admin' ? 'Faculty / Admin' : 'Student',
+  }).catch(() => {});
+
   return updated;
 }
 

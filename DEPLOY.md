@@ -103,6 +103,6 @@ If your Hostinger domain uses **PHP/HTML** hosting (Apache/LiteSpeed + PHP 8):
 3. Open **File Manager** and navigate to that subdomain's document root (typically `public_html/portal` or `/domains/yourdomain.com/public_html/portal`):
    - Remove any default/old files inside that folder (such as `default.php` or previous files).
    - Upload `dist-hostinger.zip` into the subdomain root folder and click **Extract** (make sure `.htaccess`, `index.html`, `assets/`, `api/`, `data/`, and `uploads/` sit directly inside the subdomain root folder, not nested inside an extra subfolder).
-4. Optional: Edit `api/config.php` inside the subdomain folder to set a custom `SESSION_SECRET` (or leave empty to auto-generate a secure secret in `data/.session-secret`).
+4. Optional: Edit `api/config.php` inside the subdomain folder to set a custom `SESSION_SECRET` (or leave empty to auto-generate a secure secret in `data/.session-secret`), and optionally set `SMTP_HOST` (e.g. `smtp.hostinger.com`), `SMTP_USER`, and `SMTP_PASS` for authenticated Super Admin password-reset emails.
 5. Visit `https://portal.yourdomain.com/api/health` to confirm `{"status":"ok","storage":"php-file",...}`, then open `https://portal.yourdomain.com/`, register the primary **Super Admin** account first, and approve Students and Faculty/Admins from **Approvals & Passwords**.
 

@@ -15,6 +15,8 @@ import type {
   LessonNote,
   LessonProgress,
   LessonResource,
+  ManagedAccountSummary,
+  PasswordResetRequest,
   Project,
   ProjectSubmission,
   Quiz,
@@ -46,7 +48,7 @@ export interface StoredUser {
   email: string;
   role: UserRole;
   passwordHash: string;
-  isDemo?: boolean;
+  encryptedPassword?: string;
   createdAt: string;
 }
 
@@ -79,6 +81,7 @@ interface PortalDbState {
   announcements: Announcement[];
   certificates: Certificate[];
   leaderboard: LeaderboardEntry[];
+  passwordResetRequests: PasswordResetRequest[];
   meta: {
     version: number;
     curriculumSeeded: boolean;
@@ -165,6 +168,71 @@ function hashPassword(password: string): string {
   return `${salt}:${derived}`;
 }
 
+function getCredentialVaultKey(): Buffer {
+  return crypto
+    .createHash('sha256')
+    .update(`${activeSessionSecret}:credential-vault-v1`)
+    .digest();
+}
+
+function encryptCredentialPassword(plainPassword: string): string {
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', getCredentialVaultKey(), iv);
+  const encrypted = Buffer.concat([cipher.update(plainPassword, 'utf8'), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return `${iv.toString('base64')}:${tag.toString('base64')}:${encrypted.toString('base64')}`;
+}
+
+function decryptCredentialPassword(payload?: string): string | null {
+  if (!payload || typeof payload !== 'string') return null;
+  const parts = payload.split(':');
+  if (parts.length !== 3) return null;
+  try {
+    const iv = Buffer.from(parts[0], 'base64');
+    const tag = Buffer.from(parts[1], 'base64');
+    const data = Buffer.from(parts[2], 'base64');
+    const decipher = crypto.createDecipheriv('aes-256-gcm', getCredentialVaultKey(), iv);
+    decipher.setAuthTag(tag);
+    const decrypted = Buffer.concat([decipher.update(data), decipher.final()]);
+    return decrypted.toString('utf8');
+  } catch {
+    return null;
+  }
+}
+
+function generateReadablePassword(length = 12): string {
+  const upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+  const lower = 'abcdefghijkmnpqrstuvwxyz';
+  const digits = '23456789';
+  const symbols = '@#$%*!';
+  const all = upper + lower + digits + symbols;
+  const chars: string[] = [
+    upper[crypto.randomInt(upper.length)],
+    lower[crypto.randomInt(lower.length)],
+    digits[crypto.randomInt(digits.length)],
+    symbols[crypto.randomInt(symbols.length)],
+  ];
+  for (let i = chars.length; i < length; i++) {
+    chars.push(all[crypto.randomInt(all.length)]);
+  }
+  for (let i = chars.length - 1; i > 0; i--) {
+    const j = crypto.randomInt(i + 1);
+    const tmp = chars[i];
+    chars[i] = chars[j];
+    chars[j] = tmp;
+  }
+  return chars.join('');
+}
+
+function generateResetCode(): string {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let code = '';
+  for (let i = 0; i < 6; i++) {
+    code += alphabet[crypto.randomInt(alphabet.length)];
+  }
+  return code;
+}
+
 function verifyPassword(password: string, storedHash: string): boolean {
   const parts = storedHash.split(':');
   if (parts.length !== 2) return false;
@@ -225,26 +293,12 @@ export async function verifySessionToken(token: string): Promise<SessionPayload 
     if (Date.now() > parsed.exp) return null;
 
     const db = getDb();
-    let user = db.users.find((u) => u.uid === parsed.uid);
-    if (!user && parsed.uid === 'demo_student_01' && parsed.role === 'student') {
-      const demo = ensureDemoStudentAccount(db);
-      if (demo.changed) await persistDb(db);
-      user = demo.user;
-    } else if (!user && parsed.uid === 'demo_admin_01' && parsed.role === 'admin') {
-      const demoAdmin = ensureDemoAdminAccount(db);
-      if (demoAdmin.changed) await persistDb(db);
-      user = demoAdmin.user;
-    } else if (!user && parsed.uid === 'demo_super_admin_01' && parsed.role === 'super_admin') {
-      const demoSuper = ensureDemoSuperAdminAccount(db);
-      if (demoSuper.changed) await persistDb(db);
-      user = demoSuper.user;
-    }
+    const user = db.users.find((u) => u.uid === parsed.uid);
     if (!user || user.role !== parsed.role) return null;
-    if (isStaffRole(user.role)) {
-      const profile = db.profiles.find((p) => p.uid === user!.uid);
-      if (profile && profile.internshipStatus === 'Suspended') {
-        return null;
-      }
+    const profile = db.profiles.find((p) => p.uid === user.uid);
+    if (!profile) return null;
+    if (profile.internshipStatus === 'Pending' || profile.internshipStatus === 'Suspended') {
+      return null;
     }
     return parsed;
   } catch {
@@ -274,6 +328,7 @@ function emptyDbState(): PortalDbState {
     announcements: [],
     certificates: [],
     leaderboard: [],
+    passwordResetRequests: [],
     meta: {
       version: 4,
       curriculumSeeded: false,
@@ -363,6 +418,47 @@ function readFileDbState(): PortalDbState | null {
   }
 }
 
+function purgeDemoAccountsIfNeeded(state: PortalDbState): boolean {
+  const demoUids = new Set(
+    state.users
+      .filter(
+        (u) =>
+          (u as StoredUser & { isDemo?: boolean }).isDemo ||
+          u.uid === 'demo_student_01' ||
+          u.uid === 'demo_admin_01' ||
+          u.uid === 'demo_super_admin_01'
+      )
+      .map((u) => u.uid)
+  );
+  demoUids.add('demo_student_01');
+  demoUids.add('demo_admin_01');
+  demoUids.add('demo_super_admin_01');
+
+  const beforeUsers = state.users.length;
+  const beforeProfiles = state.profiles.length;
+  const beforeLeaderboard = state.leaderboard.length;
+
+  state.users = state.users.filter((u) => !demoUids.has(u.uid));
+  state.profiles = state.profiles.filter((p) => !demoUids.has(p.uid));
+  state.lessonProgress = state.lessonProgress.filter((lp) => !demoUids.has(lp.studentUid));
+  state.lessonNotes = state.lessonNotes.filter((ln) => !demoUids.has(ln.studentUid));
+  state.assignmentSubmissions = state.assignmentSubmissions.filter((s) => !demoUids.has(s.studentUid));
+  state.projectSubmissions = state.projectSubmissions.filter((s) => !demoUids.has(s.studentUid));
+  state.evaluations = state.evaluations.filter((e) => !demoUids.has(e.studentUid));
+  state.quizAttempts = state.quizAttempts.filter((qa) => !demoUids.has(qa.studentUid));
+  state.certificates = state.certificates.filter((c) => !demoUids.has(c.studentUid));
+  state.leaderboard = state.leaderboard.filter((l) => !demoUids.has(l.studentUid));
+  state.passwordResetRequests = (state.passwordResetRequests || []).filter(
+    (r) => !demoUids.has(r.uid)
+  );
+
+  return (
+    state.users.length !== beforeUsers ||
+    state.profiles.length !== beforeProfiles ||
+    state.leaderboard.length !== beforeLeaderboard
+  );
+}
+
 function getDb(): PortalDbState {
   if (cachedDb) return cachedDb;
 
@@ -376,8 +472,9 @@ function getDb(): PortalDbState {
   if (needsSeed) {
     applySeedCurriculumToState(state, 'system_admin');
   }
+  const purgedDemo = purgeDemoAccountsIfNeeded(state);
   const promotedLegacy = promoteLegacyAdminIfNeeded(state);
-  if (needsSeed || promotedLegacy) {
+  if (needsSeed || purgedDemo || promotedLegacy) {
     persistDbToFile(state);
   }
   cachedDb = state;
@@ -408,10 +505,11 @@ export async function initializePortalStore(): Promise<void> {
       if (needsSeed) {
         applySeedCurriculumToState(initialState, 'system_admin');
       }
+      const purgedDemo = purgeDemoAccountsIfNeeded(initialState);
       const promotedLegacy = promoteLegacyAdminIfNeeded(initialState);
 
       cachedDb = initialState;
-      if (!pgState || needsSeed || promotedLegacy) {
+      if (!pgState || needsSeed || purgedDemo || promotedLegacy) {
         await persistDb(initialState);
       }
       return;
@@ -512,7 +610,8 @@ function recalculateLeaderboardEntry(state: PortalDbState, studentUid: string): 
     evaluatedAssignments,
     totalAssignmentMarks,
     avgAssignmentScore,
-    isActive: profile.internshipStatus !== 'Suspended',
+    isActive:
+      profile.internshipStatus === 'Active' || profile.internshipStatus === 'Completed',
     updatedAt: nowIso(),
   };
 
@@ -524,13 +623,13 @@ function recalculateLeaderboardEntry(state: PortalDbState, studentUid: string): 
   }
 }
 
-// --- Auth & Admin Setup ---
+// --- Auth & Registration / Approvals ---
 
 function promoteLegacyAdminIfNeeded(db: PortalDbState): boolean {
-  const hasRealSuperAdmin = db.users.some((u) => u.role === 'super_admin' && !u.isDemo);
+  const hasRealSuperAdmin = db.users.some((u) => u.role === 'super_admin');
   if (hasRealSuperAdmin) return false;
   const legacyAdmin = db.users.find(
-    (u) => u.role === 'admin' && !u.isDemo && !u.uid.startsWith('faculty_')
+    (u) => u.role === 'admin' && !u.uid.startsWith('faculty_')
   );
   if (!legacyAdmin) return false;
   legacyAdmin.role = 'super_admin';
@@ -548,18 +647,18 @@ function promoteLegacyAdminIfNeeded(db: PortalDbState): boolean {
 export function getAuthSetupStatus(): {
   adminClaimed: boolean;
   envAdminConfigured: boolean;
-  demoAdminEnabled: boolean;
+  superAdminCount: number;
 } {
   const db = getDb();
-  const adminClaimed = db.users.some((u) => isStaffRole(u.role) && !u.isDemo);
+  const superAdmins = db.users.filter((u) => u.role === 'super_admin');
+  const adminClaimed = superAdmins.length > 0 || db.users.some((u) => isStaffRole(u.role));
   const envAdminConfigured = Boolean(
     process.env.ADMIN_PASSCODE && process.env.ADMIN_PASSCODE.trim().length >= 6
   );
-  const demoDisabled = process.env.DISABLE_DEMO_LOGIN === 'true';
   return {
     adminClaimed,
     envAdminConfigured,
-    demoAdminEnabled: !demoDisabled,
+    superAdminCount: superAdmins.length,
   };
 }
 
@@ -569,14 +668,14 @@ export async function setupFirstAdmin(params: {
   password: string;
 }): Promise<{ token: string; user: { uid: string; email: string; role: UserRole }; profile: UserProfile }> {
   const db = getDb();
-  if (db.users.some((u) => isStaffRole(u.role) && !u.isDemo)) {
-    throw Object.assign(new Error('Super Admin account has already been configured. Please sign in.'), {
+  if (db.users.some((u) => u.role === 'super_admin')) {
+    throw Object.assign(new Error('Super Admin account has already been configured. Please sign in or register for approval.'), {
       statusCode: 403,
     });
   }
   if (process.env.ADMIN_PASSCODE && process.env.ADMIN_PASSCODE.trim().length >= 6) {
     throw Object.assign(
-      new Error('Administrator access is managed by environment passcode. Use Staff Login to sign in.'),
+      new Error('Administrator access is managed by environment passcode. Use Super Admin Sign In.'),
       { statusCode: 403 }
     );
   }
@@ -593,7 +692,7 @@ export async function setupFirstAdmin(params: {
     });
   }
   if (db.users.some((u) => u.email === email)) {
-    throw Object.assign(new Error('This email is already registered as a student account.'), {
+    throw Object.assign(new Error('An account with this email already exists.'), {
       statusCode: 409,
     });
   }
@@ -607,6 +706,7 @@ export async function setupFirstAdmin(params: {
     email,
     role: 'super_admin',
     passwordHash: hashPassword(params.password),
+    encryptedPassword: encryptCredentialPassword(params.password),
     createdAt: now,
   };
   const profile: UserProfile = {
@@ -637,6 +737,214 @@ export async function setupFirstAdmin(params: {
   };
 }
 
+export type RegisterAccountResult =
+  | {
+      pendingApproval: false;
+      token: string;
+      user: { uid: string; email: string; role: UserRole };
+      profile: UserProfile;
+      message: string;
+    }
+  | {
+      pendingApproval: true;
+      message: string;
+      account: {
+        uid: string;
+        email: string;
+        role: UserRole;
+        fullName: string;
+        status: 'Pending';
+      };
+    };
+
+export async function registerAccount(params: {
+  role?: UserRole;
+  fullName: string;
+  username?: string;
+  email: string;
+  phoneNumber?: string;
+  collegeName?: string;
+  degree?: string;
+  graduationYear?: number;
+  password: string;
+  superAdminAuthPasscode?: string;
+}): Promise<RegisterAccountResult> {
+  const db = getDb();
+  const targetRole: UserRole =
+    params.role === 'super_admin'
+      ? 'super_admin'
+      : params.role === 'admin'
+        ? 'admin'
+        : 'student';
+
+  const email = normalizeEmail(params.email || '');
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    throw Object.assign(new Error('Please enter a valid email address.'), { statusCode: 400 });
+  }
+
+  const minPasswordLen = targetRole === 'student' ? 6 : 8;
+  if (typeof params.password !== 'string' || params.password.length < minPasswordLen) {
+    throw Object.assign(
+      new Error(`Password must be at least ${minPasswordLen} characters long.`),
+      { statusCode: 400 }
+    );
+  }
+  if (db.users.some((u) => u.email === email)) {
+    throw Object.assign(new Error('An account with this email already exists. Please sign in instead.'), {
+      statusCode: 409,
+    });
+  }
+
+  const activeSuperAdmins = db.users.filter((u) => {
+    if (u.role !== 'super_admin') return false;
+    const prof = db.profiles.find((p) => p.uid === u.uid);
+    return !prof || prof.internshipStatus === 'Active';
+  });
+  const hasActiveSuperAdmin = activeSuperAdmins.length > 0;
+
+  // Verify optional Super Admin Authorization Passcode if supplied when registering as Super Admin.
+  let authorizedByExistingSuperAdmin = false;
+  if (targetRole === 'super_admin' && hasActiveSuperAdmin) {
+    const passcode =
+      typeof params.superAdminAuthPasscode === 'string'
+        ? params.superAdminAuthPasscode
+        : '';
+    if (passcode.trim().length > 0) {
+      const envPasscode = process.env.ADMIN_PASSCODE?.trim();
+      const matchesEnv =
+        Boolean(envPasscode && envPasscode.length >= 6) &&
+        timingSafeStringEqual(passcode, envPasscode as string);
+      const matchesActiveAdmin = activeSuperAdmins.some((sa) =>
+        verifyPassword(passcode, sa.passwordHash)
+      );
+      if (!matchesEnv && !matchesActiveAdmin) {
+        throw Object.assign(
+          new Error(
+            'Invalid Super Admin Authorization Passcode. Enter an active Super Admin password or leave it blank to request manual approval.'
+          ),
+          { statusCode: 403 }
+        );
+      }
+      authorizedByExistingSuperAdmin = true;
+    }
+  }
+
+  // First Super Admin (when none exists) or passcode-authorized Super Admin activates immediately.
+  // All Students, Faculty/Admins, and un-authorized Super Admin registrations wait for Super Admin approval.
+  const autoActivateAccount =
+    targetRole === 'super_admin' && (!hasActiveSuperAdmin || authorizedByExistingSuperAdmin);
+
+  const cleanUsername =
+    typeof params.username === 'string' && params.username.trim().length > 0
+      ? params.username
+          .trim()
+          .replace(/[^a-zA-Z0-9._-]/g, '')
+          .slice(0, 40)
+      : undefined;
+
+  const uid = makeSafeId(
+    targetRole === 'super_admin'
+      ? 'superadmin'
+      : targetRole === 'admin'
+        ? 'faculty'
+        : 'stu'
+  );
+  const now = nowIso();
+  const rawYear = Number(params.graduationYear);
+  const graduationYear =
+    Number.isFinite(rawYear) && rawYear >= 2000 && rawYear <= 2040 ? Math.round(rawYear) : 2026;
+
+  const internshipStatus: UserProfile['internshipStatus'] = autoActivateAccount
+    ? 'Active'
+    : 'Pending';
+
+  const user: StoredUser = {
+    uid,
+    email,
+    role: targetRole,
+    passwordHash: hashPassword(params.password),
+    encryptedPassword: encryptCredentialPassword(params.password),
+    createdAt: now,
+  };
+
+  const defaultTitle =
+    targetRole === 'super_admin'
+      ? 'Super Administrator'
+      : targetRole === 'admin'
+        ? 'Analytics Faculty'
+        : 'B.Tech / B.Sc';
+
+  const profile: UserProfile = {
+    id: uid,
+    uid,
+    fullName: normalizeBoundedString(
+      params.fullName,
+      2,
+      120,
+      targetRole === 'super_admin'
+        ? 'Super Administrator'
+        : targetRole === 'admin'
+          ? 'Analytics Faculty'
+          : 'Intern Candidate'
+    ),
+    ...(cleanUsername ? { username: cleanUsername } : {}),
+    email,
+    phoneNumber: normalizeBoundedString(params.phoneNumber, 5, 30, 'Not provided'),
+    collegeName: normalizeBoundedString(
+      params.collegeName,
+      2,
+      160,
+      targetRole === 'student' ? 'Partner University' : 'DataCraft Analytics Academy'
+    ),
+    degree: normalizeBoundedString(params.degree, 2, 120, defaultTitle),
+    graduationYear,
+    role: targetRole,
+    internshipStatus,
+    programId: DEFAULT_PROGRAM_ID,
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  db.users.push(user);
+  db.profiles.push(profile);
+  if (targetRole === 'student') {
+    recalculateLeaderboardEntry(db, uid);
+  }
+  await persistDb(db);
+
+  if (autoActivateAccount) {
+    const token = signSessionToken(user);
+    return {
+      pendingApproval: false,
+      token,
+      user: { uid: user.uid, email: user.email, role: user.role },
+      profile,
+      message: authorizedByExistingSuperAdmin
+        ? 'Super Admin account authorized and activated.'
+        : 'Primary Super Admin account created and activated.',
+    };
+  }
+
+  const roleLabel =
+    targetRole === 'super_admin'
+      ? 'Super Admin'
+      : targetRole === 'admin'
+        ? 'Faculty / Admin'
+        : 'Student';
+
+  return {
+    pendingApproval: true,
+    message: `Your ${roleLabel} registration has been submitted! A Super Admin must approve your account before you can sign in.`,
+    account: {
+      uid: user.uid,
+      email: user.email,
+      role: user.role,
+      fullName: profile.fullName,
+      status: 'Pending',
+    },
+  };
+}
+
 export async function registerStudentAccount(params: {
   fullName: string;
   email: string;
@@ -645,63 +953,8 @@ export async function registerStudentAccount(params: {
   degree: string;
   graduationYear: number;
   password: string;
-}): Promise<{ token: string; user: { uid: string; email: string; role: UserRole }; profile: UserProfile }> {
-  const db = getDb();
-  const email = normalizeEmail(params.email);
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-    throw Object.assign(new Error('Please enter a valid email address.'), { statusCode: 400 });
-  }
-  if (typeof params.password !== 'string' || params.password.length < 6) {
-    throw Object.assign(new Error('Password must be at least 6 characters long.'), {
-      statusCode: 400,
-    });
-  }
-  if (db.users.some((u) => u.email === email)) {
-    throw Object.assign(new Error('An account with this email already exists. Please sign in instead.'), {
-      statusCode: 409,
-    });
-  }
-
-  const uid = makeSafeId('stu');
-  const now = nowIso();
-  const rawYear = Number(params.graduationYear);
-  const graduationYear =
-    Number.isFinite(rawYear) && rawYear >= 2000 && rawYear <= 2040 ? Math.round(rawYear) : 2026;
-
-  const user: StoredUser = {
-    uid,
-    email,
-    role: 'student',
-    passwordHash: hashPassword(params.password),
-    createdAt: now,
-  };
-  const profile: UserProfile = {
-    id: uid,
-    uid,
-    fullName: normalizeBoundedString(params.fullName, 2, 120, 'Intern Candidate'),
-    email,
-    phoneNumber: normalizeBoundedString(params.phoneNumber, 5, 30, 'Not provided'),
-    collegeName: normalizeBoundedString(params.collegeName, 2, 160, 'Partner University'),
-    degree: normalizeBoundedString(params.degree, 2, 120, 'B.Tech / B.Sc'),
-    graduationYear,
-    role: 'student',
-    internshipStatus: 'Active',
-    programId: DEFAULT_PROGRAM_ID,
-    createdAt: now,
-    updatedAt: now,
-  };
-
-  db.users.push(user);
-  db.profiles.push(profile);
-  recalculateLeaderboardEntry(db, uid);
-  await persistDb(db);
-
-  const token = signSessionToken(user);
-  return {
-    token,
-    user: { uid: user.uid, email: user.email, role: user.role },
-    profile,
-  };
+}): Promise<RegisterAccountResult> {
+  return registerAccount({ ...params, role: 'student' });
 }
 
 export async function loginWithCredentials(params: {
@@ -749,6 +1002,7 @@ export async function loginWithCredentials(params: {
         email,
         role: 'super_admin',
         passwordHash: hashPassword(envPasscode),
+        encryptedPassword: encryptCredentialPassword(envPasscode),
         createdAt: now,
       };
       const profile: UserProfile = {
@@ -792,17 +1046,30 @@ export async function loginWithCredentials(params: {
     throw Object.assign(new Error('Invalid email or password.'), { statusCode: 401 });
   }
 
+  // Capture encrypted copy if a legacy user logs in before encryptedPassword existed
+  if (!user.encryptedPassword) {
+    user.encryptedPassword = encryptCredentialPassword(password);
+    await persistDb(db);
+  }
+
   if (params.expectedRole) {
     if (params.expectedRole === 'student' && user.role !== 'student') {
       throw Object.assign(
-        new Error('This account is a Faculty / Admin account. Please use the Faculty / Admin tab.'),
+        new Error('This account is a Faculty / Admin account. Please select the matching sign-in role.'),
         { statusCode: 403 }
       );
     }
-    if (
-      (params.expectedRole === 'staff' || params.expectedRole === 'admin') &&
-      !isStaffRole(user.role)
-    ) {
+    if (params.expectedRole === 'admin' && user.role !== 'admin') {
+      throw Object.assign(
+        new Error(
+          user.role === 'super_admin'
+            ? 'This account is a Super Admin account. Please select Super Admin Sign In.'
+            : 'This account does not have Faculty / Admin privileges. Please use Student Sign In.'
+        ),
+        { statusCode: 403 }
+      );
+    }
+    if (params.expectedRole === 'staff' && !isStaffRole(user.role)) {
       throw Object.assign(
         new Error('This account does not have Faculty or Super Admin privileges. Please use Student Sign In.'),
         { statusCode: 403 }
@@ -820,9 +1087,15 @@ export async function loginWithCredentials(params: {
   if (!profile) {
     throw Object.assign(new Error('Account profile not found.'), { statusCode: 404 });
   }
-  if (isStaffRole(user.role) && profile.internshipStatus === 'Suspended') {
+  if (profile.internshipStatus === 'Pending') {
     throw Object.assign(
-      new Error('This faculty/admin account is suspended. Please contact a Super Admin.'),
+      new Error('Your account is awaiting Super Admin approval. You will be able to sign in once approved.'),
+      { statusCode: 403 }
+    );
+  }
+  if (profile.internshipStatus === 'Suspended') {
+    throw Object.assign(
+      new Error('This account has been suspended or declined. Please contact a Super Admin.'),
       { statusCode: 403 }
     );
   }
@@ -831,231 +1104,6 @@ export async function loginWithCredentials(params: {
     token: signSessionToken(user),
     user: { uid: user.uid, email: user.email, role: user.role },
     profile,
-  };
-}
-
-function ensureDemoStudentAccount(db: PortalDbState): { user: StoredUser; profile: UserProfile; changed: boolean } {
-  const demoUid = 'demo_student_01';
-  const demoEmail = 'demo.student@datacraft.academy';
-  const now = nowIso();
-  let changed = false;
-
-  let user = db.users.find((u) => u.uid === demoUid);
-  if (!user) {
-    user = {
-      uid: demoUid,
-      email: demoEmail,
-      role: 'student',
-      passwordHash: hashPassword(crypto.randomBytes(24).toString('hex')),
-      isDemo: true,
-      createdAt: now,
-    };
-    db.users.push(user);
-    changed = true;
-  }
-
-  let profile = db.profiles.find((p) => p.uid === demoUid);
-  if (!profile) {
-    profile = {
-      id: demoUid,
-      uid: demoUid,
-      fullName: 'Aarav Sharma (Demo)',
-      email: demoEmail,
-      phoneNumber: '+91 98765 01010',
-      collegeName: 'Pune Institute of Technology',
-      degree: 'B.Tech Data Science',
-      graduationYear: 2026,
-      role: 'student',
-      internshipStatus: 'Active',
-      programId: DEFAULT_PROGRAM_ID,
-      createdAt: now,
-      updatedAt: now,
-    };
-    db.profiles.push(profile);
-    changed = true;
-  }
-
-  // Seed initial sample lesson progress once so dashboards render realistic preview metrics
-  const hasAnyDemoProgress = db.lessonProgress.some((lp) => lp.studentUid === demoUid);
-  if (!hasAnyDemoProgress) {
-    const samplePrefixes = ['excel_mod_', 'sql_mod_', 'stats_mod_', 'pbi_mod_'];
-    for (const prefix of samplePrefixes) {
-      const sampleLesson = db.lessons.find(
-        (l) => l.isPublished && l.moduleId.startsWith(prefix)
-      );
-      if (sampleLesson) {
-        db.lessonProgress.push({
-          id: `${demoUid}_${sampleLesson.id}`,
-          studentUid: demoUid,
-          lessonId: sampleLesson.id,
-          moduleId: sampleLesson.moduleId,
-          completed: true,
-          completedAt: now,
-          updatedAt: now,
-        });
-      }
-    }
-    recalculateLeaderboardEntry(db, demoUid);
-    changed = true;
-  }
-
-  return { user, profile, changed };
-}
-
-function ensureDemoAdminAccount(db: PortalDbState): {
-  user: StoredUser;
-  profile: UserProfile;
-  changed: boolean;
-} {
-  const adminUid = 'demo_admin_01';
-  const adminEmail = 'demo.faculty@datacraft.academy';
-  const now = nowIso();
-  let changed = false;
-
-  let adminUser = db.users.find((u) => u.uid === adminUid);
-  if (!adminUser) {
-    adminUser = {
-      uid: adminUid,
-      email: adminEmail,
-      role: 'admin',
-      passwordHash: hashPassword(crypto.randomBytes(24).toString('hex')),
-      isDemo: true,
-      createdAt: now,
-    };
-    db.users.push(adminUser);
-    changed = true;
-  }
-
-  let adminProfile = db.profiles.find((p) => p.uid === adminUid);
-  if (!adminProfile) {
-    adminProfile = {
-      id: adminUid,
-      uid: adminUid,
-      fullName: 'Analytics Faculty (Demo)',
-      email: adminEmail,
-      phoneNumber: 'Not provided',
-      collegeName: 'DataCraft Analytics Academy',
-      degree: 'Lead Analytics Faculty',
-      graduationYear: 2026,
-      role: 'admin',
-      internshipStatus: 'Active',
-      programId: DEFAULT_PROGRAM_ID,
-      createdAt: now,
-      updatedAt: now,
-    };
-    db.profiles.push(adminProfile);
-    changed = true;
-  }
-
-  return { user: adminUser, profile: adminProfile, changed };
-}
-
-function ensureDemoSuperAdminAccount(db: PortalDbState): {
-  user: StoredUser;
-  profile: UserProfile;
-  changed: boolean;
-} {
-  const superUid = 'demo_super_admin_01';
-  const superEmail = 'demo.superadmin@datacraft.academy';
-  const now = nowIso();
-  let changed = false;
-
-  let superUser = db.users.find((u) => u.uid === superUid);
-  if (!superUser) {
-    superUser = {
-      uid: superUid,
-      email: superEmail,
-      role: 'super_admin',
-      passwordHash: hashPassword(crypto.randomBytes(24).toString('hex')),
-      isDemo: true,
-      createdAt: now,
-    };
-    db.users.push(superUser);
-    changed = true;
-  }
-
-  let superProfile = db.profiles.find((p) => p.uid === superUid);
-  if (!superProfile) {
-    superProfile = {
-      id: superUid,
-      uid: superUid,
-      fullName: 'Program Director (Super Admin)',
-      email: superEmail,
-      phoneNumber: 'Not provided',
-      collegeName: 'DataCraft Analytics Academy',
-      degree: 'Super Administrator',
-      graduationYear: 2026,
-      role: 'super_admin',
-      internshipStatus: 'Active',
-      programId: DEFAULT_PROGRAM_ID,
-      createdAt: now,
-      updatedAt: now,
-    };
-    db.profiles.push(superProfile);
-    changed = true;
-  }
-
-  return { user: superUser, profile: superProfile, changed };
-}
-
-export async function loginAsDemoRole(role: UserRole): Promise<{
-  token: string;
-  user: { uid: string; email: string; role: UserRole };
-  profile: UserProfile;
-}> {
-  if (role !== 'student' && role !== 'admin' && role !== 'super_admin') {
-    throw Object.assign(new Error('Invalid demo role requested.'), { statusCode: 400 });
-  }
-
-  if (process.env.DISABLE_DEMO_LOGIN === 'true') {
-    throw Object.assign(new Error('Demo sign-in is disabled in this environment.'), {
-      statusCode: 403,
-    });
-  }
-
-  const db = getDb();
-  const demoStudent = ensureDemoStudentAccount(db);
-
-  if (role === 'student') {
-    if (demoStudent.changed) {
-      await persistDb(db);
-    }
-    return {
-      token: signSessionToken(demoStudent.user),
-      user: {
-        uid: demoStudent.user.uid,
-        email: demoStudent.user.email,
-        role: demoStudent.user.role,
-      },
-      profile: demoStudent.profile,
-    };
-  }
-
-  if (role === 'super_admin') {
-    const demoSuper = ensureDemoSuperAdminAccount(db);
-    if (demoStudent.changed || demoSuper.changed) {
-      await persistDb(db);
-    }
-    return {
-      token: signSessionToken(demoSuper.user),
-      user: {
-        uid: demoSuper.user.uid,
-        email: demoSuper.user.email,
-        role: demoSuper.user.role,
-      },
-      profile: demoSuper.profile,
-    };
-  }
-
-  const demoAdmin = ensureDemoAdminAccount(db);
-  if (demoStudent.changed || demoAdmin.changed) {
-    await persistDb(db);
-  }
-
-  return {
-    token: signSessionToken(demoAdmin.user),
-    user: { uid: demoAdmin.user.uid, email: demoAdmin.user.email, role: demoAdmin.user.role },
-    profile: demoAdmin.profile,
   };
 }
 
@@ -1591,7 +1639,8 @@ export function verifyCertificateById(certificateId: string): Certificate | null
 
 export async function adminUpdateStudentStatus(
   studentUid: string,
-  internshipStatus: UserProfile['internshipStatus']
+  internshipStatus: UserProfile['internshipStatus'],
+  actorRole: UserRole = 'admin'
 ): Promise<void> {
   const allowed: UserProfile['internshipStatus'][] = ['Active', 'Completed', 'Suspended', 'Pending'];
   if (!allowed.includes(internshipStatus)) {
@@ -1601,6 +1650,16 @@ export async function adminUpdateStudentStatus(
   const idx = db.profiles.findIndex((p) => p.uid === studentUid);
   if (idx < 0) {
     throw Object.assign(new Error('Student profile not found.'), { statusCode: 404 });
+  }
+  const currentStatus = db.profiles[idx].internshipStatus;
+  if (
+    actorRole !== 'super_admin' &&
+    (currentStatus === 'Pending' || internshipStatus === 'Pending')
+  ) {
+    throw Object.assign(
+      new Error('Only a Super Admin can approve or manage pending registrations.'),
+      { statusCode: 403 }
+    );
   }
   db.profiles[idx] = {
     ...db.profiles[idx],
@@ -2338,7 +2397,7 @@ export interface StaffAccountSummary {
   degree: string;
   phoneNumber: string;
   internshipStatus: UserProfile['internshipStatus'];
-  isDemo: boolean;
+  visiblePassword?: string | null;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -2358,7 +2417,7 @@ export function listStaffAccounts(): StaffAccountSummary[] {
         degree: p.degree || (p.role === 'super_admin' ? 'Super Administrator' : 'Analytics Faculty'),
         phoneNumber: p.phoneNumber || 'Not provided',
         internshipStatus: p.internshipStatus || 'Active',
-        isDemo: Boolean(user?.isDemo),
+        visiblePassword: decryptCredentialPassword(user?.encryptedPassword),
         createdAt: p.createdAt,
         updatedAt: p.updatedAt,
       };
@@ -2416,6 +2475,7 @@ export async function createStaffAccount(params: {
     email,
     role: nextRole,
     passwordHash: hashPassword(params.password),
+    encryptedPassword: encryptCredentialPassword(params.password),
     createdAt: now,
   };
   const profile: UserProfile = {
@@ -2446,7 +2506,7 @@ export async function createStaffAccount(params: {
     degree,
     phoneNumber,
     internshipStatus: 'Active',
-    isDemo: false,
+    visiblePassword: params.password,
     createdAt: now,
     updatedAt: now,
   };
@@ -2460,7 +2520,7 @@ export async function updateStaffAccount(
     role?: 'admin' | 'super_admin';
     title?: string;
     phoneNumber?: string;
-    internshipStatus?: 'Active' | 'Suspended';
+    internshipStatus?: 'Active' | 'Suspended' | 'Pending';
     newPassword?: string;
   }
 ): Promise<StaffAccountSummary> {
@@ -2492,28 +2552,29 @@ export async function updateStaffAccount(
       ? 'Suspended'
       : updates.internshipStatus === 'Active'
         ? 'Active'
-        : profile.internshipStatus;
+        : updates.internshipStatus === 'Pending'
+          ? 'Pending'
+          : profile.internshipStatus;
 
   if (targetUid === actorUid && nextRole !== 'super_admin') {
     throw Object.assign(new Error('You cannot demote your own Super Admin role.'), {
       statusCode: 400,
     });
   }
-  if (targetUid === actorUid && nextStatus === 'Suspended') {
-    throw Object.assign(new Error('You cannot suspend your own active account.'), {
+  if (targetUid === actorUid && nextStatus !== 'Active') {
+    throw Object.assign(new Error('You cannot suspend or deactivate your own active account.'), {
       statusCode: 400,
     });
   }
 
-  const activeRealSupersAfter = db.users.filter((u) => {
-    if (u.isDemo) return false;
+  const activeSupersAfter = db.users.filter((u) => {
     const p = db.profiles.find((pr) => pr.uid === u.uid);
     const effectiveRole = u.uid === targetUid ? nextRole : u.role;
     const effectiveStatus =
       u.uid === targetUid ? nextStatus : p?.internshipStatus || 'Active';
-    return effectiveRole === 'super_admin' && effectiveStatus !== 'Suspended';
+    return effectiveRole === 'super_admin' && effectiveStatus === 'Active';
   });
-  if (!user.isDemo && user.role === 'super_admin' && activeRealSupersAfter.length === 0) {
+  if (user.role === 'super_admin' && profile.internshipStatus === 'Active' && activeSupersAfter.length === 0) {
     throw Object.assign(
       new Error('At least one active Super Admin account must remain.'),
       { statusCode: 400 }
@@ -2527,6 +2588,8 @@ export async function updateStaffAccount(
       });
     }
     user.passwordHash = hashPassword(updates.newPassword);
+    user.encryptedPassword = encryptCredentialPassword(updates.newPassword);
+    markUserResetRequestsCompleted(db, targetUid);
   }
 
   const now = nowIso();
@@ -2590,7 +2653,7 @@ export async function updateStaffAccount(
     degree: updatedProfile.degree,
     phoneNumber: updatedProfile.phoneNumber,
     internshipStatus: updatedProfile.internshipStatus,
-    isDemo: Boolean(user.isDemo),
+    visiblePassword: decryptCredentialPassword(user.encryptedPassword),
     createdAt: updatedProfile.createdAt,
     updatedAt: updatedProfile.updatedAt,
   };
@@ -2610,24 +2673,22 @@ export async function deleteStaffAccount(
   if (!user || !isStaffRole(user.role)) {
     throw Object.assign(new Error('Faculty or Admin account not found.'), { statusCode: 404 });
   }
-  if (user.isDemo) {
-    throw Object.assign(new Error('Demo preview accounts cannot be deleted.'), {
-      statusCode: 400,
-    });
-  }
   if (user.role === 'super_admin') {
-    const remainingSupers = db.users.filter(
-      (u) => !u.isDemo && u.uid !== targetUid && u.role === 'super_admin'
-    );
+    const remainingSupers = db.users.filter((u) => {
+      if (u.uid === targetUid || u.role !== 'super_admin') return false;
+      const prof = db.profiles.find((p) => p.uid === u.uid);
+      return !prof || prof.internshipStatus === 'Active';
+    });
     if (remainingSupers.length === 0) {
       throw Object.assign(
-        new Error('At least one Super Admin account must remain.'),
+        new Error('At least one active Super Admin account must remain.'),
         { statusCode: 400 }
       );
     }
   }
   db.users = db.users.filter((u) => u.uid !== targetUid);
   db.profiles = db.profiles.filter((p) => p.uid !== targetUid);
+  db.passwordResetRequests = (db.passwordResetRequests || []).filter((r) => r.uid !== targetUid);
   db.profiles.forEach((p) => {
     if (p.assignedFacultyUid === targetUid) {
       delete p.assignedFacultyUid;
@@ -2704,6 +2765,7 @@ export async function createStudentBySuperAdmin(params: {
     email,
     role: 'student',
     passwordHash: hashPassword(params.password),
+    encryptedPassword: encryptCredentialPassword(params.password),
     createdAt: now,
   };
   const profile: UserProfile = {
@@ -2787,6 +2849,8 @@ export async function updateStudentBySuperAdmin(
       });
     }
     user.passwordHash = hashPassword(updates.newPassword);
+    user.encryptedPassword = encryptCredentialPassword(updates.newPassword);
+    markUserResetRequestsCompleted(db, targetUid);
   }
 
   const allowedStatuses: UserProfile['internshipStatus'][] = [
@@ -2864,14 +2928,10 @@ export async function deleteStudentBySuperAdmin(targetUid: string): Promise<void
   if (!user || user.role !== 'student') {
     throw Object.assign(new Error('Student account not found.'), { statusCode: 404 });
   }
-  if (user.isDemo) {
-    throw Object.assign(new Error('Demo preview accounts cannot be deleted.'), {
-      statusCode: 400,
-    });
-  }
 
   db.users = db.users.filter((u) => u.uid !== targetUid);
   db.profiles = db.profiles.filter((p) => p.uid !== targetUid);
+  db.passwordResetRequests = (db.passwordResetRequests || []).filter((r) => r.uid !== targetUid);
   db.lessonProgress = db.lessonProgress.filter((lp) => lp.studentUid !== targetUid);
   db.lessonNotes = db.lessonNotes.filter((ln) => ln.studentUid !== targetUid);
   db.assignmentSubmissions = db.assignmentSubmissions.filter((s) => s.studentUid !== targetUid);
@@ -2887,4 +2947,360 @@ export async function deleteStudentBySuperAdmin(targetUid: string): Promise<void
   });
 
   await persistDb(db);
+}
+
+// --- Super Admin Approvals, Credential Vault & Forgot Password Recovery ---
+
+function markUserResetRequestsCompleted(db: PortalDbState, targetUid: string) {
+  const now = nowIso();
+  if (!Array.isArray(db.passwordResetRequests)) {
+    db.passwordResetRequests = [];
+    return;
+  }
+  db.passwordResetRequests = db.passwordResetRequests.map((req) =>
+    req.uid === targetUid && req.status !== 'Completed'
+      ? {
+          ...req,
+          status: 'Completed',
+          resetCode: undefined,
+          expiresAt: undefined,
+          resolvedAt: now,
+        }
+      : req
+  );
+}
+
+function buildManagedAccountSummary(
+  user: StoredUser,
+  profile?: UserProfile
+): ManagedAccountSummary {
+  const role: UserRole =
+    user.role === 'super_admin' || user.role === 'admin' ? user.role : 'student';
+  return {
+    uid: user.uid,
+    fullName:
+      profile?.fullName ||
+      (role === 'super_admin'
+        ? 'Super Administrator'
+        : role === 'admin'
+          ? 'Analytics Faculty'
+          : 'Intern Candidate'),
+    username: profile?.username,
+    email: profile?.email || user.email,
+    role,
+    internshipStatus: profile?.internshipStatus || 'Active',
+    visiblePassword: decryptCredentialPassword(user.encryptedPassword),
+    phoneNumber: profile?.phoneNumber,
+    collegeName: profile?.collegeName,
+    degree: profile?.degree,
+    assignedFacultyName: profile?.assignedFacultyName,
+    createdAt: profile?.createdAt || user.createdAt,
+    updatedAt: profile?.updatedAt,
+  };
+}
+
+export function listAllManagedCredentials(): ManagedAccountSummary[] {
+  const db = getDb();
+  const profileMap = new Map(db.profiles.map((p) => [p.uid, p]));
+  const roleRank = (role: UserRole) =>
+    role === 'super_admin' ? 0 : role === 'admin' ? 1 : 2;
+  const statusRank = (status: UserProfile['internshipStatus']) =>
+    status === 'Pending' ? 0 : status === 'Active' ? 1 : status === 'Completed' ? 2 : 3;
+
+  return db.users
+    .map((u) => buildManagedAccountSummary(u, profileMap.get(u.uid)))
+    .sort((a, b) => {
+      const sDiff = statusRank(a.internshipStatus) - statusRank(b.internshipStatus);
+      if (sDiff !== 0) return sDiff;
+      const rDiff = roleRank(a.role) - roleRank(b.role);
+      if (rDiff !== 0) return rDiff;
+      return a.fullName.localeCompare(b.fullName);
+    });
+}
+
+export function listPasswordResetRequests(): PasswordResetRequest[] {
+  const db = getDb();
+  const requests = Array.isArray(db.passwordResetRequests) ? db.passwordResetRequests : [];
+  return [...requests].sort((a, b) =>
+    String(b.requestedAt || '').localeCompare(String(a.requestedAt || ''))
+  );
+}
+
+export async function approveUserAccount(targetUid: string): Promise<ManagedAccountSummary> {
+  const db = getDb();
+  const user = db.users.find((u) => u.uid === targetUid);
+  const pIdx = db.profiles.findIndex((p) => p.uid === targetUid);
+  if (!user || pIdx < 0) {
+    throw Object.assign(new Error('Account not found.'), { statusCode: 404 });
+  }
+  const updatedProfile: UserProfile = {
+    ...db.profiles[pIdx],
+    internshipStatus: 'Active',
+    updatedAt: nowIso(),
+  };
+  db.profiles[pIdx] = updatedProfile;
+  if (user.role === 'student') {
+    recalculateLeaderboardEntry(db, targetUid);
+  }
+  await persistDb(db);
+  return buildManagedAccountSummary(user, updatedProfile);
+}
+
+export async function declineUserAccount(
+  targetUid: string,
+  actorUid: string
+): Promise<ManagedAccountSummary> {
+  if (targetUid === actorUid) {
+    throw Object.assign(new Error('You cannot suspend your own currently signed-in account.'), {
+      statusCode: 400,
+    });
+  }
+  const db = getDb();
+  const user = db.users.find((u) => u.uid === targetUid);
+  const pIdx = db.profiles.findIndex((p) => p.uid === targetUid);
+  if (!user || pIdx < 0) {
+    throw Object.assign(new Error('Account not found.'), { statusCode: 404 });
+  }
+  if (user.role === 'super_admin' && db.profiles[pIdx].internshipStatus === 'Active') {
+    const remainingSupers = db.users.filter((u) => {
+      if (u.uid === targetUid || u.role !== 'super_admin') return false;
+      const prof = db.profiles.find((p) => p.uid === u.uid);
+      return !prof || prof.internshipStatus === 'Active';
+    });
+    if (remainingSupers.length === 0) {
+      throw Object.assign(new Error('At least one active Super Admin must remain.'), {
+        statusCode: 400,
+      });
+    }
+  }
+  const updatedProfile: UserProfile = {
+    ...db.profiles[pIdx],
+    internshipStatus: 'Suspended',
+    updatedAt: nowIso(),
+  };
+  db.profiles[pIdx] = updatedProfile;
+  if (user.role === 'student') {
+    recalculateLeaderboardEntry(db, targetUid);
+  }
+  await persistDb(db);
+  return buildManagedAccountSummary(user, updatedProfile);
+}
+
+export async function regenerateUserPassword(
+  targetUid: string
+): Promise<{ account: ManagedAccountSummary; newPassword: string }> {
+  const db = getDb();
+  const uIdx = db.users.findIndex((u) => u.uid === targetUid);
+  const profile = db.profiles.find((p) => p.uid === targetUid);
+  if (uIdx < 0 || !profile) {
+    throw Object.assign(new Error('Account not found.'), { statusCode: 404 });
+  }
+  const newPassword = generateReadablePassword(12);
+  db.users[uIdx] = {
+    ...db.users[uIdx],
+    passwordHash: hashPassword(newPassword),
+    encryptedPassword: encryptCredentialPassword(newPassword),
+  };
+  markUserResetRequestsCompleted(db, targetUid);
+  await persistDb(db);
+  return {
+    account: buildManagedAccountSummary(db.users[uIdx], profile),
+    newPassword,
+  };
+}
+
+export async function changeUserPasswordBySuperAdmin(
+  targetUid: string,
+  newPassword: string
+): Promise<{ account: ManagedAccountSummary; newPassword: string }> {
+  const db = getDb();
+  const uIdx = db.users.findIndex((u) => u.uid === targetUid);
+  const profile = db.profiles.find((p) => p.uid === targetUid);
+  if (uIdx < 0 || !profile) {
+    throw Object.assign(new Error('Account not found.'), { statusCode: 404 });
+  }
+  const user = db.users[uIdx];
+  const minLen = user.role === 'student' ? 6 : 8;
+  if (typeof newPassword !== 'string' || newPassword.length < minLen) {
+    throw Object.assign(
+      new Error(`Password must be at least ${minLen} characters long for this role.`),
+      { statusCode: 400 }
+    );
+  }
+  db.users[uIdx] = {
+    ...user,
+    passwordHash: hashPassword(newPassword),
+    encryptedPassword: encryptCredentialPassword(newPassword),
+  };
+  markUserResetRequestsCompleted(db, targetUid);
+  await persistDb(db);
+  return {
+    account: buildManagedAccountSummary(db.users[uIdx], profile),
+    newPassword,
+  };
+}
+
+export async function requestPasswordReset(params: {
+  email: string;
+  note?: string;
+}): Promise<{ ok: boolean; message: string }> {
+  const db = getDb();
+  const email = normalizeEmail(params.email || '');
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    throw Object.assign(new Error('Please enter a valid email address.'), { statusCode: 400 });
+  }
+  const genericMessage =
+    'If an account exists for that email, a password reset request has been sent to the Super Admin. Once the Super Admin shares your 6-character reset code or new password, enter it below.';
+
+  const user = db.users.find((u) => u.email === email);
+  if (!user) {
+    return { ok: true, message: genericMessage };
+  }
+  const profile = db.profiles.find((p) => p.uid === user.uid);
+  if (!Array.isArray(db.passwordResetRequests)) {
+    db.passwordResetRequests = [];
+  }
+
+  const now = nowIso();
+  const cleanNote = normalizeBoundedString(params.note, 0, 300, '');
+  const existingIdx = db.passwordResetRequests.findIndex(
+    (r) => r.uid === user.uid && r.status !== 'Completed'
+  );
+
+  if (existingIdx >= 0) {
+    db.passwordResetRequests[existingIdx] = {
+      ...db.passwordResetRequests[existingIdx],
+      fullName: profile?.fullName || db.passwordResetRequests[existingIdx].fullName,
+      note: cleanNote || db.passwordResetRequests[existingIdx].note,
+      requestedAt: now,
+    };
+  } else {
+    db.passwordResetRequests.push({
+      id: makeSafeId('pwr'),
+      uid: user.uid,
+      email: user.email,
+      fullName: profile?.fullName || 'Portal User',
+      role: user.role,
+      status: 'Requested',
+      note: cleanNote || undefined,
+      requestedAt: now,
+    });
+  }
+
+  await persistDb(db);
+  return { ok: true, message: genericMessage };
+}
+
+export async function issuePasswordResetCode(requestId: string): Promise<PasswordResetRequest> {
+  const db = getDb();
+  if (!Array.isArray(db.passwordResetRequests)) {
+    db.passwordResetRequests = [];
+  }
+  const idx = db.passwordResetRequests.findIndex((r) => r.id === requestId);
+  if (idx < 0) {
+    throw Object.assign(new Error('Password reset request not found.'), { statusCode: 404 });
+  }
+  const code = generateResetCode();
+  const expiresAt = new Date(Date.now() + 30 * 60 * 1000).toISOString();
+  const updated: PasswordResetRequest = {
+    ...db.passwordResetRequests[idx],
+    status: 'Code Issued',
+    resetCode: code,
+    expiresAt,
+  };
+  db.passwordResetRequests[idx] = updated;
+  await persistDb(db);
+  return updated;
+}
+
+export async function dismissPasswordResetRequest(requestId: string): Promise<void> {
+  const db = getDb();
+  if (!Array.isArray(db.passwordResetRequests)) {
+    db.passwordResetRequests = [];
+    return;
+  }
+  db.passwordResetRequests = db.passwordResetRequests.filter((r) => r.id !== requestId);
+  await persistDb(db);
+}
+
+export async function completePasswordResetWithCode(params: {
+  email: string;
+  resetCode: string;
+  newPassword: string;
+}): Promise<{ ok: boolean; message: string }> {
+  const db = getDb();
+  const email = normalizeEmail(params.email || '');
+  const code = typeof params.resetCode === 'string' ? params.resetCode.trim().toUpperCase() : '';
+  const newPassword = typeof params.newPassword === 'string' ? params.newPassword : '';
+
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    throw Object.assign(new Error('Please enter a valid email address.'), { statusCode: 400 });
+  }
+  if (!code || code.length < 4) {
+    throw Object.assign(new Error('Please enter the verification code issued by your Super Admin.'), {
+      statusCode: 400,
+    });
+  }
+
+  const userIdx = db.users.findIndex((u) => u.email === email);
+  if (userIdx < 0) {
+    throw Object.assign(new Error('Invalid or expired password reset verification code.'), {
+      statusCode: 400,
+    });
+  }
+  const user = db.users[userIdx];
+  const minLen = user.role === 'student' ? 6 : 8;
+  if (newPassword.length < minLen) {
+    throw Object.assign(
+      new Error(`New password must be at least ${minLen} characters long.`),
+      { statusCode: 400 }
+    );
+  }
+
+  const requests = Array.isArray(db.passwordResetRequests) ? db.passwordResetRequests : [];
+  const reqIdx = requests.findIndex(
+    (r) => r.uid === user.uid && r.status === 'Code Issued' && Boolean(r.resetCode)
+  );
+  if (reqIdx < 0) {
+    throw Object.assign(
+      new Error('No active reset code found for this account. Please request a reset and ask your Super Admin to issue a code.'),
+      { statusCode: 400 }
+    );
+  }
+
+  const resetReq = requests[reqIdx];
+  if (resetReq.expiresAt && new Date(resetReq.expiresAt).getTime() < Date.now()) {
+    throw Object.assign(
+      new Error('This reset code has expired. Please ask your Super Admin to issue a new code.'),
+      { statusCode: 400 }
+    );
+  }
+
+  if (!timingSafeStringEqual(code, String(resetReq.resetCode || '').toUpperCase())) {
+    throw Object.assign(new Error('Invalid verification code. Please check with your Super Admin.'), {
+      statusCode: 400,
+    });
+  }
+
+  db.users[userIdx] = {
+    ...user,
+    passwordHash: hashPassword(newPassword),
+    encryptedPassword: encryptCredentialPassword(newPassword),
+  };
+  markUserResetRequestsCompleted(db, user.uid);
+  await persistDb(db);
+
+  const profile = db.profiles.find((p) => p.uid === user.uid);
+  if (profile?.internshipStatus === 'Pending') {
+    return {
+      ok: true,
+      message:
+        'Password updated! Note that your account is still awaiting Super Admin approval before you can sign in.',
+    };
+  }
+
+  return {
+    ok: true,
+    message: 'Password updated successfully! You can now sign in with your new password.',
+  };
 }

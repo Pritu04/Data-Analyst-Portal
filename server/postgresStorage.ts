@@ -13,6 +13,7 @@ import type {
   LessonNote,
   LessonProgress,
   LessonResource,
+  PasswordResetRequest,
   Project,
   ProjectSubmission,
   Quiz,
@@ -28,7 +29,7 @@ export interface PostgresPortalStateSnapshot {
     email: string;
     role: 'student' | 'admin' | 'super_admin';
     passwordHash: string;
-    isDemo?: boolean;
+    encryptedPassword?: string;
     createdAt: string;
   }>;
   profiles: UserProfile[];
@@ -50,6 +51,7 @@ export interface PostgresPortalStateSnapshot {
   announcements: Announcement[];
   certificates: Certificate[];
   leaderboard: LeaderboardEntry[];
+  passwordResetRequests: PasswordResetRequest[];
   meta: {
     version: number;
     curriculumSeeded: boolean;
@@ -302,9 +304,11 @@ export async function initializePostgresSchema(): Promise<void> {
         email TEXT NOT NULL UNIQUE,
         role TEXT NOT NULL,
         password_hash TEXT NOT NULL,
-        is_demo BOOLEAN NOT NULL DEFAULT FALSE,
+        encrypted_password TEXT,
         created_at TEXT NOT NULL
       );
+
+      ALTER TABLE portal_users ADD COLUMN IF NOT EXISTS encrypted_password TEXT;
 
       CREATE TABLE IF NOT EXISTS portal_profiles (
         id TEXT PRIMARY KEY,
@@ -447,12 +451,20 @@ export async function initializePostgresSchema(): Promise<void> {
         updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );
 
+      CREATE TABLE IF NOT EXISTS portal_password_resets (
+        id TEXT PRIMARY KEY,
+        uid TEXT NOT NULL,
+        data JSONB NOT NULL,
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+
       CREATE INDEX IF NOT EXISTS idx_portal_lesson_progress_student ON portal_lesson_progress (student_uid);
       CREATE INDEX IF NOT EXISTS idx_portal_lesson_notes_student ON portal_lesson_notes (student_uid);
       CREATE INDEX IF NOT EXISTS idx_portal_asgn_sub_student ON portal_assignment_submissions (student_uid);
       CREATE INDEX IF NOT EXISTS idx_portal_proj_sub_student ON portal_project_submissions (student_uid);
       CREATE INDEX IF NOT EXISTS idx_portal_quiz_attempts_student ON portal_quiz_attempts (student_uid);
       CREATE INDEX IF NOT EXISTS idx_portal_certificates_student ON portal_certificates (student_uid);
+      CREATE INDEX IF NOT EXISTS idx_portal_password_resets_uid ON portal_password_resets (uid);
     `);
   } finally {
     client.release();
@@ -494,10 +506,10 @@ export async function loadPortalStateFromPostgres(): Promise<PostgresPortalState
     email: string;
     role: 'student' | 'admin' | 'super_admin';
     password_hash: string;
-    is_demo: boolean;
+    encrypted_password: string | null;
     created_at: string;
   }>(
-    `SELECT uid, email, role, password_hash, is_demo, created_at FROM portal_users`
+    `SELECT uid, email, role, password_hash, encrypted_password, created_at FROM portal_users`
   );
   const programsRes = await pool.query<{ data: InternshipProgram }>(
     `SELECT data FROM portal_programs`
@@ -530,6 +542,7 @@ export async function loadPortalStateFromPostgres(): Promise<PostgresPortalState
     certificatesRes,
     leaderboardRes,
     lessonNotesRes,
+    passwordResetsRes,
   ] = await Promise.all([
     pool.query<{ data: UserProfile }>(`SELECT data FROM portal_profiles`),
     pool.query<{ data: SyllabusModule }>(`SELECT data FROM portal_modules`),
@@ -549,6 +562,7 @@ export async function loadPortalStateFromPostgres(): Promise<PostgresPortalState
     pool.query<{ data: Certificate }>(`SELECT data FROM portal_certificates`),
     pool.query<{ data: LeaderboardEntry }>(`SELECT data FROM portal_leaderboard`),
     pool.query<{ data: LessonNote }>(`SELECT data FROM portal_lesson_notes`),
+    pool.query<{ data: PasswordResetRequest }>(`SELECT data FROM portal_password_resets`),
   ]);
 
   const snapshot: PostgresPortalStateSnapshot = {
@@ -557,7 +571,7 @@ export async function loadPortalStateFromPostgres(): Promise<PostgresPortalState
       email: u.email,
       role: u.role === 'super_admin' ? 'super_admin' : u.role === 'admin' ? 'admin' : 'student',
       passwordHash: u.password_hash,
-      isDemo: Boolean(u.is_demo),
+      ...(u.encrypted_password ? { encryptedPassword: u.encrypted_password } : {}),
       createdAt: u.created_at,
     })),
     profiles: profilesRes.rows.map((r) => r.data),
@@ -579,6 +593,7 @@ export async function loadPortalStateFromPostgres(): Promise<PostgresPortalState
     announcements: announcementsRes.rows.map((r) => r.data),
     certificates: certificatesRes.rows.map((r) => r.data),
     leaderboard: leaderboardRes.rows.map((r) => r.data),
+    passwordResetRequests: passwordResetsRes.rows.map((r) => r.data),
     meta: metaRes.rows[0]?.value || {
       version: 1,
       curriculumSeeded: programsRes.rows.length > 0,
@@ -646,6 +661,7 @@ function computeSnapshotHashes(state: PostgresPortalStateSnapshot): Record<strin
     announcements: hashSerialized(JSON.stringify(state.announcements)),
     certificates: hashSerialized(JSON.stringify(state.certificates)),
     leaderboard: hashSerialized(JSON.stringify(state.leaderboard)),
+    passwordResetRequests: hashSerialized(JSON.stringify(state.passwordResetRequests)),
   };
 }
 
@@ -675,19 +691,19 @@ async function writeStateDeltaToPostgres(state: PostgresPortalStateSnapshot): Pr
         await client.query(`DELETE FROM portal_users`);
       } else {
         await client.query(
-          `INSERT INTO portal_users (uid, email, role, password_hash, is_demo, created_at)
-           SELECT * FROM UNNEST($1::text[], $2::text[], $3::text[], $4::text[], $5::boolean[], $6::text[])
+          `INSERT INTO portal_users (uid, email, role, password_hash, encrypted_password, created_at)
+           SELECT * FROM UNNEST($1::text[], $2::text[], $3::text[], $4::text[], $5::text[], $6::text[])
            ON CONFLICT (uid) DO UPDATE SET
              email = EXCLUDED.email,
              role = EXCLUDED.role,
              password_hash = EXCLUDED.password_hash,
-             is_demo = EXCLUDED.is_demo`,
+             encrypted_password = EXCLUDED.encrypted_password`,
           [
             state.users.map((u) => u.uid),
             state.users.map((u) => u.email),
             state.users.map((u) => u.role),
             state.users.map((u) => u.passwordHash),
-            state.users.map((u) => Boolean(u.isDemo)),
+            state.users.map((u) => u.encryptedPassword ?? null),
             state.users.map((u) => u.createdAt),
           ]
         );
@@ -938,6 +954,27 @@ async function writeStateDeltaToPostgres(state: PostgresPortalStateSnapshot): Pr
         );
         await client.query(`DELETE FROM portal_leaderboard WHERE NOT (id = ANY($1::text[]))`, [
           state.leaderboard.map((l) => l.id),
+        ]);
+      }
+    }
+
+    if (changed('passwordResetRequests')) {
+      if (state.passwordResetRequests.length === 0) {
+        await client.query(`DELETE FROM portal_password_resets`);
+      } else {
+        await client.query(
+          `INSERT INTO portal_password_resets (id, uid, data, updated_at)
+           SELECT t.id, t.uid, t.data, NOW()
+           FROM UNNEST($1::text[], $2::text[], $3::jsonb[]) AS t(id, uid, data)
+           ON CONFLICT (id) DO UPDATE SET data = EXCLUDED.data, updated_at = NOW()`,
+          [
+            state.passwordResetRequests.map((r) => r.id),
+            state.passwordResetRequests.map((r) => r.uid),
+            state.passwordResetRequests.map((r) => JSON.stringify(r)),
+          ]
+        );
+        await client.query(`DELETE FROM portal_password_resets WHERE NOT (id = ANY($1::text[]))`, [
+          state.passwordResetRequests.map((r) => r.id),
         ]);
       }
     }

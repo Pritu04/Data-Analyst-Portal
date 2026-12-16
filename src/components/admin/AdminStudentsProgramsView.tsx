@@ -1,14 +1,18 @@
 import React, { useMemo, useState } from 'react';
 import {
   Award,
+  Check,
   CheckCircle2,
   Clock,
+  Copy,
   Edit3,
   Eye,
+  EyeOff,
   GraduationCap,
   History,
   KeyRound,
   Plus,
+  RefreshCw,
   Search,
   Trash2,
   UserCheck,
@@ -48,7 +52,9 @@ export function AdminStudentsView({
   staffProfiles = [],
   programs = [],
   isSuperAdmin = false,
+  studentPasswords = {},
   onChangeStatus,
+  onRegeneratePassword,
   onUpdateCertificate,
   onCreateStudent,
   onUpdateStudent,
@@ -65,7 +71,9 @@ export function AdminStudentsView({
   staffProfiles?: StaffProfileSummary[];
   programs?: InternshipProgram[];
   isSuperAdmin?: boolean;
+  studentPasswords?: Record<string, string | null>;
   onChangeStatus: (uid: string, status: UserProfile['internshipStatus']) => Promise<void>;
+  onRegeneratePassword?: (uid: string) => Promise<{ newPassword: string }>;
   onUpdateCertificate?: (
     certId: string,
     updates: Partial<Certificate>
@@ -138,8 +146,10 @@ export function AdminStudentsView({
   const [savingEdit, setSavingEdit] = useState(false);
   const [editError, setEditError] = useState('');
 
-  // Delete confirmation state
+  // Delete confirmation state & credential visibility
   const [confirmDeleteUid, setConfirmDeleteUid] = useState<string | null>(null);
+  const [revealedStudentUids, setRevealedStudentUids] = useState<Record<string, boolean>>({});
+  const [copiedStudentKey, setCopiedStudentKey] = useState<string | null>(null);
 
   const staffMap = useMemo(
     () => new Map(staffProfiles.map((s) => [s.uid, s])),
@@ -220,6 +230,37 @@ export function AdminStudentsView({
       });
     } finally {
       setUpdatingUid(null);
+    }
+  };
+
+  const handleRegenerateStudentPassword = async (stu: UserProfile) => {
+    if (!onRegeneratePassword) return;
+    setUpdatingUid(stu.uid);
+    setNotice(null);
+    try {
+      const res = await onRegeneratePassword(stu.uid);
+      setRevealedStudentUids((prev) => ({ ...prev, [stu.uid]: true }));
+      setNotice({
+        type: 'success',
+        text: `Regenerated password for ${stu.email}: ${res.newPassword}`,
+      });
+    } catch (err) {
+      setNotice({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Unable to regenerate student password.',
+      });
+    } finally {
+      setUpdatingUid(null);
+    }
+  };
+
+  const copyStudentText = async (key: string, value: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopiedStudentKey(key);
+      window.setTimeout(() => setCopiedStudentKey((curr) => (curr === key ? null : curr)), 1600);
+    } catch {
+      // Ignore clipboard failure
     }
   };
 
@@ -505,7 +546,8 @@ export function AdminStudentsView({
                     (stu.assignedFacultyUid
                       ? staffMap.get(stu.assignedFacultyUid)?.fullName
                       : undefined) || stu.assignedFacultyName;
-                  const isDemoStudent = stu.uid === 'demo_student_01';
+                  const studentPw = studentPasswords[stu.uid] ?? null;
+                  const isPwShown = Boolean(revealedStudentUids[stu.uid]);
 
                   return (
                     <tr key={stu.uid} className="hover:bg-slate-50">
@@ -513,6 +555,49 @@ export function AdminStudentsView({
                         <div className="font-semibold text-slate-900">{stu.fullName}</div>
                         <div className="text-xs text-slate-500">{stu.email}</div>
                         <div className="text-xs text-slate-400 font-mono">{stu.phoneNumber}</div>
+                        {isSuperAdmin && (
+                          <div className="mt-1.5 flex items-center gap-1.5 text-[11px]">
+                            <span className="text-slate-500 font-medium">PW:</span>
+                            {studentPw ? (
+                              <>
+                                <code className="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 font-mono text-slate-800">
+                                  {isPwShown ? studentPw : '••••••••'}
+                                </code>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setRevealedStudentUids((prev) => ({
+                                      ...prev,
+                                      [stu.uid]: !prev[stu.uid],
+                                    }))
+                                  }
+                                  className="cursor-pointer p-0.5 text-slate-500 hover:text-slate-900"
+                                  title={isPwShown ? 'Hide password' : 'Show password'}
+                                >
+                                  {isPwShown ? (
+                                    <EyeOff className="w-3 h-3" />
+                                  ) : (
+                                    <Eye className="w-3 h-3" />
+                                  )}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => copyStudentText(`pw:${stu.uid}`, studentPw)}
+                                  className="cursor-pointer p-0.5 text-slate-500 hover:text-blue-600"
+                                  title="Copy password"
+                                >
+                                  {copiedStudentKey === `pw:${stu.uid}` ? (
+                                    <Check className="w-3 h-3 text-emerald-600" />
+                                  ) : (
+                                    <Copy className="w-3 h-3" />
+                                  )}
+                                </button>
+                              </>
+                            ) : (
+                              <span className="text-slate-400 italic">Not set in vault</span>
+                            )}
+                          </div>
+                        )}
                       </td>
                       <td className="px-5 py-3.5">
                         <div className="text-slate-800">{stu.collegeName}</div>
@@ -580,23 +665,54 @@ export function AdminStudentsView({
                             </button>
                           )}
 
-                          <select
-                            aria-label={`Update status for ${stu.fullName}`}
-                            disabled={updatingUid === stu.uid}
-                            value={stu.internshipStatus}
-                            onChange={(e) =>
-                              handleStatusChange(
-                                stu.uid,
-                                e.target.value as UserProfile['internshipStatus']
-                              )
-                            }
-                            className="text-xs border border-slate-300 rounded-md px-2 py-1.5 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-600"
-                          >
-                            <option value="Active">Active</option>
-                            <option value="Completed">Completed</option>
-                            <option value="Pending">Pending</option>
-                            <option value="Suspended">Suspended</option>
-                          </select>
+                          {isSuperAdmin && stu.internshipStatus === 'Pending' && (
+                            <button
+                              type="button"
+                              disabled={updatingUid === stu.uid}
+                              onClick={() => handleStatusChange(stu.uid, 'Active')}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-md cursor-pointer disabled:opacity-60"
+                            >
+                              <UserCheck className="w-3.5 h-3.5" />
+                              Approve
+                            </button>
+                          )}
+
+                          {!isSuperAdmin && stu.internshipStatus === 'Pending' ? (
+                            <span className="px-2 py-1 text-[11px] font-medium text-amber-800 bg-amber-50 border border-amber-200 rounded-md">
+                              Awaiting Super Admin
+                            </span>
+                          ) : (
+                            <select
+                              aria-label={`Update status for ${stu.fullName}`}
+                              disabled={updatingUid === stu.uid}
+                              value={stu.internshipStatus}
+                              onChange={(e) =>
+                                handleStatusChange(
+                                  stu.uid,
+                                  e.target.value as UserProfile['internshipStatus']
+                                )
+                              }
+                              className="text-xs border border-slate-300 rounded-md px-2 py-1.5 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-600"
+                            >
+                              <option value="Active">Active</option>
+                              <option value="Completed">Completed</option>
+                              {isSuperAdmin && <option value="Pending">Pending</option>}
+                              <option value="Suspended">Suspended</option>
+                            </select>
+                          )}
+
+                          {isSuperAdmin && onRegeneratePassword && (
+                            <button
+                              type="button"
+                              disabled={updatingUid === stu.uid}
+                              onClick={() => handleRegenerateStudentPassword(stu)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-md cursor-pointer"
+                              title="Regenerate student password"
+                            >
+                              <RefreshCw className="w-3.5 h-3.5" />
+                              Reset PW
+                            </button>
+                          )}
 
                           {isSuperAdmin && onUpdateStudent && (
                             <button
@@ -613,7 +729,6 @@ export function AdminStudentsView({
 
                           {isSuperAdmin &&
                             onDeleteStudent &&
-                            !isDemoStudent &&
                             (confirmDeleteUid === stu.uid ? (
                               <div className="inline-flex items-center gap-1 bg-rose-50 border border-rose-200 rounded-md px-2 py-1">
                                 <button

@@ -16,17 +16,25 @@ export interface AuthUser {
 export interface AdminSetupStatus {
   adminClaimed: boolean;
   envAdminConfigured: boolean;
-  demoAdminEnabled: boolean;
+  superAdminCount: number;
 }
 
-interface StudentRegistrationPayload {
+export interface AccountRegistrationPayload {
+  role: UserRole;
   fullName: string;
+  username?: string;
   email: string;
-  phoneNumber: string;
-  collegeName: string;
-  degree: string;
-  graduationYear: number;
+  phoneNumber?: string;
+  collegeName?: string;
+  degree?: string;
+  graduationYear?: number;
   password: string;
+  superAdminAuthPasscode?: string;
+}
+
+export interface RegistrationOutcome {
+  pendingApproval: boolean;
+  message: string;
 }
 
 interface AuthResponsePayload {
@@ -34,6 +42,19 @@ interface AuthResponsePayload {
   user: AuthUser;
   profile: UserProfile;
 }
+
+type RegisterApiResponse =
+  | {
+      pendingApproval: false;
+      token: string;
+      user: AuthUser;
+      profile: UserProfile;
+      message?: string;
+    }
+  | {
+      pendingApproval: true;
+      message: string;
+    };
 
 interface AuthContextValue {
   currentUser: AuthUser | null;
@@ -45,18 +66,26 @@ interface AuthContextValue {
   loadingAction: boolean;
   adminStatus: AdminSetupStatus;
   refreshAdminStatus: () => Promise<void>;
-  registerStudent: (data: StudentRegistrationPayload) => Promise<void>;
+  registerAccount: (data: AccountRegistrationPayload) => Promise<RegistrationOutcome>;
   loginWithEmail: (
     email: string,
     password: string,
     expectedRole?: UserRole | 'staff'
   ) => Promise<void>;
-  loginAsDemo: (role: UserRole) => Promise<void>;
   setupFirstAdmin: (data: {
     fullName: string;
     email: string;
     password: string;
   }) => Promise<void>;
+  requestPasswordReset: (params: {
+    email: string;
+    note?: string;
+  }) => Promise<{ ok: boolean; message: string }>;
+  resetPasswordWithCode: (params: {
+    email: string;
+    resetCode: string;
+    newPassword: string;
+  }) => Promise<{ ok: boolean; message: string }>;
   logout: () => Promise<void>;
   refreshProfile: () => Promise<void>;
 }
@@ -71,7 +100,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [adminStatus, setAdminStatus] = useState<AdminSetupStatus>({
     adminClaimed: true,
     envAdminConfigured: false,
-    demoAdminEnabled: true,
+    superAdminCount: 0,
   });
 
   const refreshAdminStatus = useCallback(async () => {
@@ -80,7 +109,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setAdminStatus({
         adminClaimed: Boolean(status.adminClaimed),
         envAdminConfigured: Boolean(status.envAdminConfigured),
-        demoAdminEnabled: status.demoAdminEnabled !== false,
+        superAdminCount: Number(status.superAdminCount) || 0,
       });
     } catch {
       // Non-blocking fallback
@@ -108,32 +137,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     registerSessionRecoveryHandler(async () => {
-      if (
-        currentUser?.uid === 'demo_student_01' ||
-        currentUser?.uid === 'demo_admin_01' ||
-        currentUser?.uid === 'demo_super_admin_01'
-      ) {
-        try {
-          const role: UserRole =
-            currentUser.uid === 'demo_super_admin_01'
-              ? 'super_admin'
-              : currentUser.uid === 'demo_admin_01'
-                ? 'admin'
-                : 'student';
-          const res = await apiFetch<AuthResponsePayload>('/api/auth/demo-login', {
-            method: 'POST',
-            body: JSON.stringify({ role }),
-          });
-          applySession(res);
-          return res.token;
-        } catch {
-          setAuthToken(null);
-          setCurrentUser(null);
-          setProfile(null);
-          return null;
-        }
-      }
-
       if (currentUser) {
         setAuthToken(null);
         setCurrentUser(null);
@@ -145,16 +148,36 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return () => {
       registerSessionRecoveryHandler(null);
     };
-  }, [currentUser, applySession]);
+  }, [currentUser]);
 
-  const registerStudent = async (data: StudentRegistrationPayload) => {
+  const registerAccount = async (
+    data: AccountRegistrationPayload
+  ): Promise<RegistrationOutcome> => {
     setLoadingAction(true);
     try {
-      const res = await apiFetch<AuthResponsePayload>('/api/auth/register', {
+      const res = await apiFetch<RegisterApiResponse>('/api/auth/register', {
         method: 'POST',
         body: JSON.stringify(data),
       });
-      applySession(res);
+      if (!res.pendingApproval && 'token' in res) {
+        applySession({
+          token: res.token,
+          user: res.user,
+          profile: res.profile,
+        });
+        await refreshAdminStatus();
+        return {
+          pendingApproval: false,
+          message: res.message || 'Account created and activated.',
+        };
+      }
+      await refreshAdminStatus();
+      return {
+        pendingApproval: true,
+        message:
+          res.message ||
+          'Registration submitted! Your account is pending Super Admin approval before you can sign in.',
+      };
     } finally {
       setLoadingAction(false);
     }
@@ -177,19 +200,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
-  const loginAsDemo = async (role: UserRole) => {
-    setLoadingAction(true);
-    try {
-      const res = await apiFetch<AuthResponsePayload>('/api/auth/demo-login', {
-        method: 'POST',
-        body: JSON.stringify({ role }),
-      });
-      applySession(res);
-    } finally {
-      setLoadingAction(false);
-    }
-  };
-
   const setupFirstAdmin = async (data: {
     fullName: string;
     email: string;
@@ -203,6 +213,34 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       });
       applySession(res);
       await refreshAdminStatus();
+    } finally {
+      setLoadingAction(false);
+    }
+  };
+
+  const requestPasswordReset = async (params: { email: string; note?: string }) => {
+    setLoadingAction(true);
+    try {
+      return await apiFetch<{ ok: boolean; message: string }>('/api/auth/forgot-password', {
+        method: 'POST',
+        body: JSON.stringify(params),
+      });
+    } finally {
+      setLoadingAction(false);
+    }
+  };
+
+  const resetPasswordWithCode = async (params: {
+    email: string;
+    resetCode: string;
+    newPassword: string;
+  }) => {
+    setLoadingAction(true);
+    try {
+      return await apiFetch<{ ok: boolean; message: string }>('/api/auth/reset-password', {
+        method: 'POST',
+        body: JSON.stringify(params),
+      });
     } finally {
       setLoadingAction(false);
     }
@@ -246,10 +284,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         loadingAction,
         adminStatus,
         refreshAdminStatus,
-        registerStudent,
+        registerAccount,
         loginWithEmail,
-        loginAsDemo,
         setupFirstAdmin,
+        requestPasswordReset,
+        resetPasswordWithCode,
         logout,
         refreshProfile,
       }}

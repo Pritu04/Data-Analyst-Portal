@@ -26,6 +26,7 @@ export interface UserProfile {
   id?: string;
   uid: string;
   fullName: string;
+  username?: string;
   email: string;
   phoneNumber: string;
   collegeName: string;
@@ -47,6 +48,39 @@ export interface StaffProfileSummary {
   role: 'admin' | 'super_admin';
   degree: string;
   internshipStatus: InternshipStatus;
+}
+
+export interface ManagedAccountSummary {
+  uid: string;
+  fullName: string;
+  username?: string;
+  email: string;
+  role: UserRole;
+  degree?: string;
+  collegeName?: string;
+  phoneNumber?: string;
+  graduationYear?: number;
+  assignedFacultyName?: string;
+  internshipStatus: InternshipStatus;
+  visiblePassword: string | null;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface PasswordResetRequest {
+  id: string;
+  uid: string;
+  email: string;
+  fullName: string;
+  role: UserRole;
+  status: 'Requested' | 'Code Issued' | 'Completed' | 'Dismissed' | 'Pending';
+  resetCode?: string;
+  expiresAt?: string;
+  resetCodeExpiresAt?: string;
+  resolvedAt?: string;
+  note?: string;
+  requestedAt: string;
+  updatedAt?: string;
 }
 
 export interface InternshipProgram {

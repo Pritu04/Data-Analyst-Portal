@@ -12,6 +12,8 @@ import {
   LessonNote,
   LessonProgress,
   LessonResource,
+  ManagedAccountSummary,
+  PasswordResetRequest,
   Project,
   ProjectSubmission,
   Quiz,
@@ -464,7 +466,7 @@ export interface StaffAccountSummary {
   degree: string;
   phoneNumber: string;
   internshipStatus: UserProfile['internshipStatus'];
-  isDemo?: boolean;
+  visiblePassword?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -496,7 +498,7 @@ export async function updateStaffAccount(
     title?: string;
     phoneNumber?: string;
     role?: 'admin' | 'super_admin';
-    internshipStatus?: 'Active' | 'Suspended';
+    internshipStatus?: 'Active' | 'Suspended' | 'Pending';
     newPassword?: string;
   }
 ): Promise<StaffAccountSummary> {
@@ -594,4 +596,70 @@ export async function assignAssignmentFaculty(
     }
   );
   return res.assignment;
+}
+
+// --- Super Admin Credential Vault, Approvals & Password Recovery ---
+
+export async function fetchManagedCredentials(): Promise<{
+  accounts: ManagedAccountSummary[];
+  resetRequests: PasswordResetRequest[];
+}> {
+  return apiFetch<{
+    accounts: ManagedAccountSummary[];
+    resetRequests: PasswordResetRequest[];
+  }>('/api/super-admin/credentials');
+}
+
+export async function approvePendingAccount(uid: string): Promise<ManagedAccountSummary> {
+  const res = await apiFetch<{ account: ManagedAccountSummary }>(
+    `/api/super-admin/approvals/${encodeURIComponent(uid)}/approve`,
+    { method: 'POST' }
+  );
+  return res.account;
+}
+
+export async function declinePendingAccount(uid: string): Promise<ManagedAccountSummary> {
+  const res = await apiFetch<{ account: ManagedAccountSummary }>(
+    `/api/super-admin/approvals/${encodeURIComponent(uid)}/decline`,
+    { method: 'POST' }
+  );
+  return res.account;
+}
+
+export async function regenerateAccountPassword(
+  uid: string
+): Promise<{ account: ManagedAccountSummary; newPassword: string }> {
+  return apiFetch<{ account: ManagedAccountSummary; newPassword: string }>(
+    `/api/super-admin/accounts/${encodeURIComponent(uid)}/regenerate-password`,
+    { method: 'POST' }
+  );
+}
+
+export async function changeAccountPassword(
+  uid: string,
+  newPassword: string
+): Promise<{ account: ManagedAccountSummary; newPassword: string }> {
+  return apiFetch<{ account: ManagedAccountSummary; newPassword: string }>(
+    `/api/super-admin/accounts/${encodeURIComponent(uid)}/password`,
+    {
+      method: 'PUT',
+      body: JSON.stringify({ newPassword }),
+    }
+  );
+}
+
+export async function issuePasswordResetCode(
+  requestId: string
+): Promise<PasswordResetRequest> {
+  const res = await apiFetch<{ resetRequest: PasswordResetRequest }>(
+    `/api/super-admin/password-resets/${encodeURIComponent(requestId)}/issue-code`,
+    { method: 'POST' }
+  );
+  return res.resetRequest;
+}
+
+export async function dismissPasswordResetRequest(requestId: string): Promise<void> {
+  await apiFetch(`/api/super-admin/password-resets/${encodeURIComponent(requestId)}`, {
+    method: 'DELETE',
+  });
 }

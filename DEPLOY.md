@@ -29,9 +29,8 @@ Configure these environment variables on your hosting provider (see `.env.exampl
 | `PGHOST` / `PGDATABASE` / `PGUSER` / `PGPASSWORD` | Optional | Alternative discrete PostgreSQL connection fields |
 | `PGSSL` | Optional | Set `true` for TLS-required external Postgres |
 | `SESSION_SECRET` | Recommended | Random secret (16+ chars) for signing auth tokens |
-| `ADMIN_EMAIL` | Recommended | Initial administrator login email |
-| `ADMIN_PASSCODE` | Recommended | Initial administrator passcode (min 6 chars) |
-| `DISABLE_DEMO_LOGIN` | Production | Set to `true` to hide quick demo buttons in production |
+| `ADMIN_EMAIL` | Optional | Optional environment-configured Super Admin login email |
+| `ADMIN_PASSCODE` | Optional | Optional environment-configured Super Admin passcode (min 6 chars) |
 | `DATA_DIR` | Optional | Directory for file fallback (`./data`) |
 | `UPLOADS_DIR` | Optional | Persistent directory for student uploads (`./uploads`) |
 
@@ -47,11 +46,11 @@ Configure these environment variables on your hosting provider (see `.env.exampl
 5. Under **Storages (Persistent Volumes)**, mount:
    - `/app/uploads` (for student file uploads)
    - `/app/data` (optional when using PostgreSQL)
-6. In **Environment Variables**, set `DATABASE_URL` to your Coolify Postgres URL, plus `SESSION_SECRET`, `ADMIN_EMAIL`, `ADMIN_PASSCODE`, and `DISABLE_DEMO_LOGIN=true`, then click **Deploy**.
+6. In **Environment Variables**, set `DATABASE_URL` to your Coolify Postgres URL, plus `SESSION_SECRET` (and optionally `ADMIN_EMAIL` / `ADMIN_PASSCODE`), then click **Deploy**.
 
 ### Option B: Coolify Docker Compose (All-in-One App + Postgres)
 1. Create a **New Resource → Docker Compose** in Coolify using `/docker-compose.postgres.yml` (or `/docker-compose.yml` to bring your own DB/file volume).
-2. Set `POSTGRES_PASSWORD`, `SESSION_SECRET`, `ADMIN_EMAIL`, `ADMIN_PASSCODE`, and `DISABLE_DEMO_LOGIN=true` in Environment Variables.
+2. Set `POSTGRES_PASSWORD` and `SESSION_SECRET` (plus optional `ADMIN_EMAIL` / `ADMIN_PASSCODE`) in Environment Variables.
 3. Attach your domain to the `portal` service on port `3000` and deploy.
 
 ---
@@ -64,7 +63,7 @@ Hostinger KVM VPS plans include a one-click **Ubuntu + Coolify** template, or yo
 ```bash
 git clone <your-repo-url> portal && cd portal
 cp .env.example .env
-# Edit .env with POSTGRES_PASSWORD, SESSION_SECRET, ADMIN_EMAIL, ADMIN_PASSCODE, DISABLE_DEMO_LOGIN=true
+# Edit .env with POSTGRES_PASSWORD and SESSION_SECRET
 docker compose -f docker-compose.postgres.yml up -d --build
 ```
 
@@ -89,20 +88,21 @@ pm2 save
 3. Configure build & startup:
    - **Build command**: `npm run build`
    - **Entry file / Start command**: `dist-server/server.mjs` (or `npm run start:prod`)
-4. Add environment variables (`NODE_ENV=production`, `DATABASE_URL` or `PG*` credentials, `PGSSL=true` if required by your DB host, `SESSION_SECRET`, `ADMIN_EMAIL`, `ADMIN_PASSCODE`, `DISABLE_DEMO_LOGIN=true`).
+4. Add environment variables (`NODE_ENV=production`, `DATABASE_URL` or `PG*` credentials, `PGSSL=true` if required by your DB host, `SESSION_SECRET`).
 5. Click **Deploy** / **Build and Start**.
 
-### Option D: Hostinger PHP/HTML Hosting (e.g. `portal.knowletive.in` on Premium Plan)
-If your Hostinger site is set up as **PHP/HTML** (Apache/LiteSpeed + PHP 8):
+### Option D: Hostinger PHP/HTML Subdomain Hosting (e.g. `portal.yourdomain.com`)
+If your Hostinger domain uses **PHP/HTML** hosting (Apache/LiteSpeed + PHP 8):
 
-1. Build the self-contained PHP + static SPA bundle:
+1. Build (or use the committed) self-contained PHP + static SPA bundle:
    ```bash
    npm run build:hostinger
    ```
-   This generates `dist-hostinger/` and `dist-hostinger.zip` containing the Vite frontend, `.htaccess` routing, `api/index.php` (PHP 8 backend), `api/config.php`, pre-seeded curriculum (`api/seed-curriculum.json`), sample datasets (`api/sample-datasets.json`), and protected `data/` + `uploads/` folders.
-2. In Hostinger **hPanel → Websites → portal.knowletive.in → File Manager**:
-   - Open `public_html` (delete any placeholder `default.php` or `index.html`).
-   - Upload `dist-hostinger.zip` into `public_html` and click **Extract** (make sure `.htaccess`, `index.html`, `assets/`, `api/`, `data/`, and `uploads/` sit directly inside `public_html/`).
-3. Edit `public_html/api/config.php` to set `ADMIN_EMAIL`, `ADMIN_PASSCODE`, `SESSION_SECRET`, and `DISABLE_DEMO_LOGIN => true` (or leave `ADMIN_PASSCODE` empty to claim the first admin account directly in the UI).
-4. Visit `https://portal.knowletive.in/api/health` to verify `{"status":"ok","storage":"php-file",...}`.
+   This generates `dist-hostinger/` and `dist-hostinger.zip` containing the Vite frontend, Apache/LiteSpeed `.htaccess` routing, `api/index.php` (PHP 8 backend), `api/config.php`, pre-seeded curriculum (`api/seed-curriculum.json`), sample datasets (`api/sample-datasets.json`), and protected `data/` + `uploads/` folders.
+2. In Hostinger **hPanel → Domains → Subdomains**, create your subdomain (for example `portal.yourdomain.com`).
+3. Open **File Manager** and navigate to that subdomain's document root (typically `public_html/portal` or `/domains/yourdomain.com/public_html/portal`):
+   - Remove any default/old files inside that folder (such as `default.php` or previous files).
+   - Upload `dist-hostinger.zip` into the subdomain root folder and click **Extract** (make sure `.htaccess`, `index.html`, `assets/`, `api/`, `data/`, and `uploads/` sit directly inside the subdomain root folder, not nested inside an extra subfolder).
+4. Optional: Edit `api/config.php` inside the subdomain folder to set a custom `SESSION_SECRET` (or leave empty to auto-generate a secure secret in `data/.session-secret`).
+5. Visit `https://portal.yourdomain.com/api/health` to confirm `{"status":"ok","storage":"php-file",...}`, then open `https://portal.yourdomain.com/`, register the primary **Super Admin** account first, and approve Students and Faculty/Admins from **Approvals & Passwords**.
 

@@ -1,12 +1,17 @@
 import React, { useMemo, useState } from 'react';
 import {
   Activity,
+  Check,
+  Copy,
   Edit3,
+  Eye,
+  EyeOff,
   GraduationCap,
   KeyRound,
   Mail,
   Phone,
   Plus,
+  RefreshCw,
   Search,
   ShieldCheck,
   Trash2,
@@ -42,10 +47,11 @@ interface AdminStaffViewProps {
       title?: string;
       phoneNumber?: string;
       role?: 'admin' | 'super_admin';
-      internshipStatus?: 'Active' | 'Suspended';
+      internshipStatus?: 'Active' | 'Suspended' | 'Pending';
       newPassword?: string;
     }
   ) => Promise<void>;
+  onRegeneratePassword?: (uid: string) => Promise<{ newPassword: string }>;
   onDeleteStaff: (uid: string) => Promise<void>;
 }
 
@@ -60,11 +66,14 @@ export function AdminStaffView({
   onOpenTracker,
   onCreateStaff,
   onUpdateStaff,
+  onRegeneratePassword,
   onDeleteStaff,
 }: AdminStaffViewProps) {
   const [roleFilter, setRoleFilter] = useState<'all' | 'super_admin' | 'admin'>('all');
   const [searchTerm, setSearchTerm] = useState('');
   const [notice, setNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [revealedUids, setRevealedUids] = useState<Record<string, boolean>>({});
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [editingMember, setEditingMember] = useState<StaffAccountSummary | null>(null);
@@ -195,7 +204,10 @@ export function AdminStaffView({
   const handleToggleStatus = async (member: StaffAccountSummary) => {
     setNotice(null);
     setBusyUid(member.uid);
-    const nextStatus = member.internshipStatus === 'Suspended' ? 'Active' : 'Suspended';
+    const nextStatus =
+      member.internshipStatus === 'Pending' || member.internshipStatus === 'Suspended'
+        ? 'Active'
+        : 'Suspended';
     try {
       await onUpdateStaff(member.uid, { internshipStatus: nextStatus });
       setNotice({
@@ -209,6 +221,37 @@ export function AdminStaffView({
       });
     } finally {
       setBusyUid(null);
+    }
+  };
+
+  const handleRegenerateStaffPassword = async (member: StaffAccountSummary) => {
+    if (!onRegeneratePassword) return;
+    setNotice(null);
+    setBusyUid(member.uid);
+    try {
+      const res = await onRegeneratePassword(member.uid);
+      setRevealedUids((prev) => ({ ...prev, [member.uid]: true }));
+      setNotice({
+        type: 'success',
+        text: `Regenerated password for ${member.email}: ${res.newPassword}`,
+      });
+    } catch (err) {
+      setNotice({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Unable to regenerate password.',
+      });
+    } finally {
+      setBusyUid(null);
+    }
+  };
+
+  const copyStaffText = async (key: string, value: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopiedKey(key);
+      window.setTimeout(() => setCopiedKey((curr) => (curr === key ? null : curr)), 1600);
+    } catch {
+      // Ignore clipboard failure
     }
   };
 
@@ -390,7 +433,9 @@ export function AdminStaffView({
             const isSelf = member.uid === currentUserUid;
             const isSuper = member.role === 'super_admin';
             const isSuspended = member.internshipStatus === 'Suspended';
+            const isPending = member.internshipStatus === 'Pending';
             const isBusy = busyUid === member.uid;
+            const isPasswordShown = Boolean(revealedUids[member.uid]);
             const modCount = modules.filter((m) => m.assignedFacultyUid === member.uid).length;
             const asgnCount = assignments.filter(
               (a) => (a.assignedFacultyUid || a.createdByUid) === member.uid
@@ -430,9 +475,6 @@ export function AdminStaffView({
                     {isSelf && (
                       <span className="text-xs font-semibold text-blue-700">· You</span>
                     )}
-                    {member.isDemo && (
-                      <span className="text-xs font-medium text-slate-500">· Demo Preview</span>
-                    )}
                   </div>
 
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500">
@@ -447,6 +489,53 @@ export function AdminStaffView({
                       </span>
                     )}
                     <span>· Updated {formatPortalDateTime(member.updatedAt)}</span>
+                  </div>
+
+                  {/* Super Admin Credential View */}
+                  <div className="flex flex-wrap items-center gap-2 pt-0.5 text-xs">
+                    <span className="text-slate-500 font-medium">Password:</span>
+                    {member.visiblePassword ? (
+                      <span className="inline-flex items-center gap-1">
+                        <code className="px-2 py-0.5 rounded bg-slate-100 border border-slate-200 font-mono text-slate-800">
+                          {isPasswordShown ? member.visiblePassword : '••••••••••••'}
+                        </code>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setRevealedUids((prev) => ({
+                              ...prev,
+                              [member.uid]: !prev[member.uid],
+                            }))
+                          }
+                          className="cursor-pointer p-1 text-slate-500 hover:text-slate-900 rounded"
+                          title={isPasswordShown ? 'Hide password' : 'Show password'}
+                        >
+                          {isPasswordShown ? (
+                            <EyeOff className="w-3.5 h-3.5" />
+                          ) : (
+                            <Eye className="w-3.5 h-3.5" />
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            copyStaffText(`pw:${member.uid}`, member.visiblePassword || '')
+                          }
+                          className="cursor-pointer p-1 text-slate-500 hover:text-blue-600 rounded"
+                          title="Copy password"
+                        >
+                          {copiedKey === `pw:${member.uid}` ? (
+                            <Check className="w-3.5 h-3.5 text-emerald-600" />
+                          ) : (
+                            <Copy className="w-3.5 h-3.5" />
+                          )}
+                        </button>
+                      </span>
+                    ) : (
+                      <span className="text-slate-400 italic">
+                        Click Regenerate or Edit to set &amp; view
+                      </span>
+                    )}
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2 pt-1 text-[11px] font-medium tabular-nums">
@@ -476,18 +565,37 @@ export function AdminStaffView({
                     Edit
                   </button>
 
+                  {onRegeneratePassword && (
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => handleRegenerateStaffPassword(member)}
+                      className="cursor-pointer inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-lg transition-colors"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      Regenerate
+                    </button>
+                  )}
+
                   {!isSelf && (
                     <button
                       type="button"
                       disabled={isBusy}
                       onClick={() => handleToggleStatus(member)}
                       className={`cursor-pointer inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border transition-colors ${
-                        isSuspended
-                          ? 'text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border-emerald-200'
-                          : 'text-amber-800 bg-amber-50 hover:bg-amber-100 border-amber-200'
+                        isPending
+                          ? 'text-white bg-emerald-600 hover:bg-emerald-700 border-emerald-600'
+                          : isSuspended
+                            ? 'text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border-emerald-200'
+                            : 'text-amber-800 bg-amber-50 hover:bg-amber-100 border-amber-200'
                       }`}
                     >
-                      {isSuspended ? (
+                      {isPending ? (
+                        <>
+                          <UserCheck className="w-3.5 h-3.5" />
+                          Approve
+                        </>
+                      ) : isSuspended ? (
                         <>
                           <UserCheck className="w-3.5 h-3.5" />
                           Activate
@@ -501,9 +609,9 @@ export function AdminStaffView({
                     </button>
                   )}
 
-                  {!isSelf && !member.isDemo && (
+                  {!isSelf && (
                     confirmDeleteUid === member.uid ? (
-                      <div className="inline-flex items-center gap-1.5 bg-rose-50 border border-rose-200 rounded-lg px-2.5 py-1">
+                      <div className="inline-flex items-center gap-1 bg-rose-50 border border-rose-200 rounded-lg px-2.5 py-1">
                         <span className="text-xs font-medium text-rose-800">Remove?</span>
                         <button
                           type="button"

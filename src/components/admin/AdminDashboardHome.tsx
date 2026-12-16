@@ -20,6 +20,7 @@ import {
   CheckCircle2,
   CheckSquare,
   Clock,
+  KeyRound,
   Layers,
   LayoutGrid,
   Settings,
@@ -50,6 +51,8 @@ interface AdminDashboardHomeProps {
   projectSubmissions: ProjectSubmission[];
   evaluations: Evaluation[];
   quizAttempts: QuizAttempt[];
+  pendingApprovalsCount?: number;
+  openResetRequestsCount?: number;
   onNavigate: (tab: string) => void;
 }
 
@@ -72,6 +75,8 @@ export function AdminDashboardHome({
   projectSubmissions,
   evaluations,
   quizAttempts,
+  pendingApprovalsCount = 0,
+  openResetRequestsCount = 0,
   onNavigate,
 }: AdminDashboardHomeProps) {
   const { profile, isSuperAdmin } = useAuth();
@@ -309,6 +314,16 @@ export function AdminDashboardHome({
     ...(isSuperAdmin
       ? [
           {
+            id: 'credentials',
+            title: 'Approvals & Passwords',
+            detail:
+              pendingApprovalsCount + openResetRequestsCount > 0
+                ? `${pendingApprovalsCount} approvals · ${openResetRequestsCount} reset requests`
+                : 'View emails, passwords & approve users',
+            icon: KeyRound,
+            iconClass: 'bg-amber-50 text-amber-600',
+          },
+          {
             id: 'staff',
             title: 'Faculty & Admins',
             detail: 'Manage teaching staff & roles',
@@ -422,6 +437,36 @@ export function AdminDashboardHome({
           </div>
         </div>
       </section>
+
+      {isSuperAdmin && (pendingApprovalsCount > 0 || openResetRequestsCount > 0) && (
+        <section className="rounded-2xl bg-amber-50 border border-amber-200 px-5 py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div className="flex items-start gap-3">
+            <span className="w-9 h-9 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center shrink-0 mt-0.5">
+              <KeyRound className="w-4 h-4" />
+            </span>
+            <div>
+              <div className="text-sm font-bold text-amber-950">
+                Action Required: {pendingApprovalsCount} pending account{' '}
+                {pendingApprovalsCount === 1 ? 'approval' : 'approvals'} &amp;{' '}
+                {openResetRequestsCount} password reset{' '}
+                {openResetRequestsCount === 1 ? 'request' : 'requests'}
+              </div>
+              <p className="text-xs text-amber-800 mt-0.5">
+                Approve newly registered Students/Faculty or issue reset codes and regenerate
+                passwords from the Credential Vault.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => onNavigate('credentials')}
+            className="cursor-pointer inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-amber-600 hover:bg-amber-700 rounded-xl shadow-xs transition-colors whitespace-nowrap shrink-0"
+          >
+            <span>Open Approvals &amp; Passwords</span>
+            <ArrowRight className="w-3.5 h-3.5" />
+          </button>
+        </section>
+      )}
 
       {/* 3 Signature Top-Accent White Metric Cards */}
       <section className="grid grid-cols-1 md:grid-cols-3 gap-5">

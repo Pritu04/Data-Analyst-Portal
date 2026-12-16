@@ -11,12 +11,16 @@ import {
   type SessionPayload,
   adminEvaluateSubmission,
   adminUpdateStudentStatus,
+  approveUserAccount,
   assignAssignmentFaculty,
   assignModuleFaculty,
+  changeUserPasswordBySuperAdmin,
+  completePasswordResetWithCode,
   createAssignmentFile,
   createLessonResource,
   createStaffAccount,
   createStudentBySuperAdmin,
+  declineUserAccount,
   deleteAnnouncement,
   deleteAssignment,
   deleteLesson,
@@ -28,6 +32,7 @@ import {
   deleteQuizQuestion,
   deleteStaffAccount,
   deleteStudentBySuperAdmin,
+  dismissPasswordResetRequest,
   getAuthSetupStatus,
   getBootstrapData,
   getStorageMode,
@@ -35,10 +40,14 @@ import {
   getUserProfileByUid,
   initializePortalStore,
   issueCertificate,
+  issuePasswordResetCode,
+  listAllManagedCredentials,
+  listPasswordResetRequests,
   listStaffAccounts,
-  loginAsDemoRole,
   loginWithCredentials,
-  registerStudentAccount,
+  regenerateUserPassword,
+  registerAccount,
+  requestPasswordReset,
   saveAnnouncement,
   saveAssignment,
   saveLesson,
@@ -211,7 +220,7 @@ app.get('/api/auth/status', (_req, res) => {
 
 app.post('/api/auth/register', async (req: Request, res: Response) => {
   try {
-    const result = await registerStudentAccount(req.body || {});
+    const result = await registerAccount(req.body || {});
     res.status(201).json(result);
   } catch (err) {
     sendError(res, err, 'Unable to register account.');
@@ -248,24 +257,28 @@ app.post('/api/auth/admin-setup', async (req: Request, res: Response) => {
   }
 });
 
-app.post('/api/auth/demo-login', async (req: Request, res: Response) => {
+app.post('/api/auth/forgot-password', async (req: Request, res: Response) => {
   try {
-    const role =
-      req.body?.role === 'super_admin'
-        ? 'super_admin'
-        : req.body?.role === 'admin'
-          ? 'admin'
-          : req.body?.role === 'student'
-            ? 'student'
-            : null;
-    if (!role) {
-      res.status(400).json({ error: 'Please specify role: student, admin (Faculty), or super_admin.' });
-      return;
-    }
-    const result = await loginAsDemoRole(role);
+    const result = await requestPasswordReset({
+      email: String(req.body?.email || ''),
+      note: typeof req.body?.note === 'string' ? req.body.note : undefined,
+    });
     res.json(result);
   } catch (err) {
-    sendError(res, err, 'Unable to start demo session.');
+    sendError(res, err, 'Unable to submit password reset request.');
+  }
+});
+
+app.post('/api/auth/reset-password', async (req: Request, res: Response) => {
+  try {
+    const result = await completePasswordResetWithCode({
+      email: String(req.body?.email || ''),
+      resetCode: String(req.body?.resetCode || ''),
+      newPassword: String(req.body?.newPassword || ''),
+    });
+    res.json(result);
+  } catch (err) {
+    sendError(res, err, 'Unable to reset password.');
   }
 });
 
@@ -468,7 +481,11 @@ app.put(
   requireAdmin,
   async (req: AuthenticatedRequest, res: Response) => {
     try {
-      await adminUpdateStudentStatus(req.params.uid, req.body?.internshipStatus);
+      await adminUpdateStudentStatus(
+        req.params.uid,
+        req.body?.internshipStatus,
+        req.user!.role
+      );
       res.json({ ok: true });
     } catch (err) {
       sendError(res, err, 'Unable to update student status.');
@@ -972,12 +989,119 @@ app.put(
   }
 );
 
+app.get(
+  '/api/super-admin/credentials',
+  requireAuth,
+  requireSuperAdmin,
+  (_req: AuthenticatedRequest, res: Response) => {
+    try {
+      res.json({
+        accounts: listAllManagedCredentials(),
+        resetRequests: listPasswordResetRequests(),
+      });
+    } catch (err) {
+      sendError(res, err, 'Unable to load account credentials and reset requests.');
+    }
+  }
+);
+
+app.post(
+  '/api/super-admin/approvals/:uid/approve',
+  requireAuth,
+  requireSuperAdmin,
+  async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const account = await approveUserAccount(req.params.uid);
+      res.json({ account });
+    } catch (err) {
+      sendError(res, err, 'Unable to approve account.');
+    }
+  }
+);
+
+app.post(
+  '/api/super-admin/approvals/:uid/decline',
+  requireAuth,
+  requireSuperAdmin,
+  async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const account = await declineUserAccount(req.params.uid, req.user!.uid);
+      res.json({ account });
+    } catch (err) {
+      sendError(res, err, 'Unable to suspend or decline account.');
+    }
+  }
+);
+
+app.post(
+  '/api/super-admin/accounts/:uid/regenerate-password',
+  requireAuth,
+  requireSuperAdmin,
+  async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const result = await regenerateUserPassword(req.params.uid);
+      res.json(result);
+    } catch (err) {
+      sendError(res, err, 'Unable to regenerate password.');
+    }
+  }
+);
+
+app.put(
+  '/api/super-admin/accounts/:uid/password',
+  requireAuth,
+  requireSuperAdmin,
+  async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const result = await changeUserPasswordBySuperAdmin(
+        req.params.uid,
+        String(req.body?.newPassword || '')
+      );
+      res.json(result);
+    } catch (err) {
+      sendError(res, err, 'Unable to update account password.');
+    }
+  }
+);
+
+app.post(
+  '/api/super-admin/password-resets/:id/issue-code',
+  requireAuth,
+  requireSuperAdmin,
+  async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const resetRequest = await issuePasswordResetCode(req.params.id);
+      res.json({ resetRequest });
+    } catch (err) {
+      sendError(res, err, 'Unable to issue password reset verification code.');
+    }
+  }
+);
+
+app.delete(
+  '/api/super-admin/password-resets/:id',
+  requireAuth,
+  requireSuperAdmin,
+  async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      await dismissPasswordResetRequest(req.params.id);
+      res.json({ ok: true });
+    } catch (err) {
+      sendError(res, err, 'Unable to dismiss password reset request.');
+    }
+  }
+);
+
 // --- Server Startup ---
 
 async function startServer() {
   await initializePortalStore();
 
   const httpServer = http.createServer(app);
+
+  app.use('/api/*', (_req, res) => {
+    res.status(404).json({ error: 'API route not found' });
+  });
 
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
@@ -990,9 +1114,6 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   } else {
-    app.use('/api/*', (_req, res) => {
-      res.status(404).json({ error: 'API route not found' });
-    });
     const distDir = path.resolve(process.cwd(), 'dist');
     app.use(express.static(distDir));
     app.get('*', (_req, res) => {

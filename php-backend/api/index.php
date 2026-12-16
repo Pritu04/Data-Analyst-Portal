@@ -231,6 +231,100 @@ function verify_session_token_payload(string $token): ?array
     return $parsed;
 }
 
+function get_credential_vault_key(): string
+{
+    return hash('sha256', get_session_secret() . ':credential-vault-v1', true);
+}
+
+function encrypt_credential_password(string $plainPassword): string
+{
+    if (!function_exists('openssl_encrypt') || $plainPassword === '') {
+        return '';
+    }
+    $iv = random_bytes(12);
+    $tag = '';
+    $encrypted = openssl_encrypt(
+        $plainPassword,
+        'aes-256-gcm',
+        get_credential_vault_key(),
+        OPENSSL_RAW_DATA,
+        $iv,
+        $tag
+    );
+    if ($encrypted === false || $tag === '') {
+        return '';
+    }
+    return base64_encode($iv) . ':' . base64_encode($tag) . ':' . base64_encode($encrypted);
+}
+
+function decrypt_credential_password(?string $payload): ?string
+{
+    if (!is_string($payload) || $payload === '' || !function_exists('openssl_decrypt')) {
+        return null;
+    }
+    $parts = explode(':', $payload);
+    if (count($parts) !== 3) {
+        return null;
+    }
+    $iv = base64_decode($parts[0], true);
+    $tag = base64_decode($parts[1], true);
+    $data = base64_decode($parts[2], true);
+    if ($iv === false || $tag === false || $data === false || strlen($iv) !== 12 || strlen($tag) !== 16) {
+        return null;
+    }
+    $decrypted = openssl_decrypt(
+        $data,
+        'aes-256-gcm',
+        get_credential_vault_key(),
+        OPENSSL_RAW_DATA,
+        $iv,
+        $tag
+    );
+    return $decrypted === false ? null : $decrypted;
+}
+
+function generate_readable_password(int $length = 12): string
+{
+    $upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+    $lower = 'abcdefghijkmnpqrstuvwxyz';
+    $digits = '23456789';
+    $symbols = '@#$%*!';
+    $all = $upper . $lower . $digits . $symbols;
+    $chars = [
+        $upper[random_int(0, strlen($upper) - 1)],
+        $lower[random_int(0, strlen($lower) - 1)],
+        $digits[random_int(0, strlen($digits) - 1)],
+        $symbols[random_int(0, strlen($symbols) - 1)],
+    ];
+    $allMax = strlen($all) - 1;
+    for ($i = count($chars); $i < $length; $i++) {
+        $chars[] = $all[random_int(0, $allMax)];
+    }
+    for ($i = count($chars) - 1; $i > 0; $i--) {
+        $j = random_int(0, $i);
+        $tmp = $chars[$i];
+        $chars[$i] = $chars[$j];
+        $chars[$j] = $tmp;
+    }
+    return implode('', $chars);
+}
+
+function generate_reset_code(): string
+{
+    $alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    $maxIdx = strlen($alphabet) - 1;
+    $code = '';
+    for ($i = 0; $i < 6; $i++) {
+        $code .= $alphabet[random_int(0, $maxIdx)];
+    }
+    return $code;
+}
+
+function timing_safe_string_equal(string $a, string $b): bool
+{
+    return hash_equals(hash('sha256', $a, true), hash('sha256', $b, true));
+}
+
 // --- Rich Text Sanitizer (mirrors src/lib/richTextSanitizer.ts) ---
 
 function sanitize_link_href(string $rawHref): string
@@ -344,6 +438,7 @@ function empty_db_state(): array
         'announcements' => [],
         'certificates' => [],
         'leaderboard' => [],
+        'passwordResetRequests' => [],
         'meta' => [
             'version' => CURRENT_SEED_VERSION,
             'curriculumSeeded' => false,
@@ -455,10 +550,13 @@ function with_db(callable $callback, bool $write = false): mixed
             $needsSeed = true;
         }
 
+        $purgedDemo = purge_demo_accounts_if_needed($state);
+        $promotedLegacy = promote_legacy_admin_if_needed($state);
+
         $changed = false;
         $result = $callback($state, $changed);
 
-        if ($write || $needsSeed || $changed) {
+        if ($write || $needsSeed || $purgedDemo || $promotedLegacy || $changed) {
             write_db_atomic($state);
         }
         return $result;
@@ -533,7 +631,7 @@ function recalculate_leaderboard_entry(array &$state, string $studentUid): void
         'evaluatedAssignments' => $evaluatedAssignments,
         'totalAssignmentMarks' => $totalAssignmentMarks,
         'avgAssignmentScore' => $avgAssignmentScore,
-        'isActive' => ($profile['internshipStatus'] ?? 'Active') !== 'Suspended',
+        'isActive' => in_array($profile['internshipStatus'] ?? 'Active', ['Active', 'Completed'], true),
         'updatedAt' => now_iso(),
     ];
 
@@ -551,90 +649,39 @@ function recalculate_leaderboard_entry(array &$state, string $studentUid): void
     }
 }
 
-function ensure_demo_student_account(array &$state): array
+function purge_demo_accounts_if_needed(array &$state): bool
 {
-    $demoUid = 'demo_student_01';
-    $demoEmail = 'demo.student@datacraft.academy';
-    $now = now_iso();
-    $changed = false;
-
-    $user = null;
+    $demoUids = [
+        'demo_student_01' => true,
+        'demo_admin_01' => true,
+        'demo_super_admin_01' => true,
+    ];
     foreach ($state['users'] as $u) {
-        if (($u['uid'] ?? '') === $demoUid) {
-            $user = $u;
-            break;
+        if (!empty($u['isDemo']) && !empty($u['uid'])) {
+            $demoUids[(string)$u['uid']] = true;
         }
-    }
-    if (!$user) {
-        $user = [
-            'uid' => $demoUid,
-            'email' => $demoEmail,
-            'role' => 'student',
-            'passwordHash' => password_hash(bin2hex(random_bytes(24)), PASSWORD_DEFAULT),
-            'isDemo' => true,
-            'createdAt' => $now,
-        ];
-        $state['users'][] = $user;
-        $changed = true;
     }
 
-    $profile = null;
-    foreach ($state['profiles'] as $p) {
-        if (($p['uid'] ?? '') === $demoUid) {
-            $profile = $p;
-            break;
-        }
-    }
-    if (!$profile) {
-        $profile = [
-            'id' => $demoUid,
-            'uid' => $demoUid,
-            'fullName' => 'Aarav Sharma (Demo)',
-            'email' => $demoEmail,
-            'phoneNumber' => '+91 98765 01010',
-            'collegeName' => 'Pune Institute of Technology',
-            'degree' => 'B.Tech Data Science',
-            'graduationYear' => 2026,
-            'role' => 'student',
-            'internshipStatus' => 'Active',
-            'programId' => DEFAULT_PROGRAM_ID,
-            'createdAt' => $now,
-            'updatedAt' => $now,
-        ];
-        $state['profiles'][] = $profile;
-        $changed = true;
-    }
+    $beforeUsers = count($state['users']);
+    $beforeProfiles = count($state['profiles']);
+    $beforeLeaderboard = count($state['leaderboard']);
 
-    $hasProgress = false;
-    foreach ($state['lessonProgress'] as $lp) {
-        if (($lp['studentUid'] ?? '') === $demoUid) {
-            $hasProgress = true;
-            break;
-        }
-    }
-    if (!$hasProgress) {
-        $samplePrefixes = ['excel_mod_', 'sql_mod_', 'stats_mod_', 'pbi_mod_'];
-        foreach ($samplePrefixes as $prefix) {
-            foreach ($state['lessons'] as $l) {
-                if (!empty($l['isPublished']) && str_starts_with((string)($l['moduleId'] ?? ''), $prefix)) {
-                    $state['lessonProgress'][] = [
-                        'id' => "{$demoUid}_{$l['id']}",
-                        'studentUid' => $demoUid,
-                        'lessonId' => $l['id'],
-                        'moduleId' => $l['moduleId'],
-                        'completed' => true,
-                        'completedAt' => $now,
-                        'updatedAt' => $now,
-                    ];
-                    break;
-                }
-            }
-        }
-        recalculate_leaderboard_entry($state, $demoUid);
-        $changed = true;
-    }
+    $state['users'] = array_values(array_filter($state['users'], fn($u) => !isset($demoUids[(string)($u['uid'] ?? '')])));
+    $state['profiles'] = array_values(array_filter($state['profiles'], fn($p) => !isset($demoUids[(string)($p['uid'] ?? '')])));
+    $state['lessonProgress'] = array_values(array_filter($state['lessonProgress'], fn($lp) => !isset($demoUids[(string)($lp['studentUid'] ?? '')])));
+    $state['lessonNotes'] = array_values(array_filter($state['lessonNotes'], fn($ln) => !isset($demoUids[(string)($ln['studentUid'] ?? '')])));
+    $state['assignmentSubmissions'] = array_values(array_filter($state['assignmentSubmissions'], fn($s) => !isset($demoUids[(string)($s['studentUid'] ?? '')])));
+    $state['projectSubmissions'] = array_values(array_filter($state['projectSubmissions'], fn($s) => !isset($demoUids[(string)($s['studentUid'] ?? '')])));
+    $state['evaluations'] = array_values(array_filter($state['evaluations'], fn($e) => !isset($demoUids[(string)($e['studentUid'] ?? '')])));
+    $state['quizAttempts'] = array_values(array_filter($state['quizAttempts'], fn($qa) => !isset($demoUids[(string)($qa['studentUid'] ?? '')])));
+    $state['certificates'] = array_values(array_filter($state['certificates'], fn($c) => !isset($demoUids[(string)($c['studentUid'] ?? '')])));
+    $state['leaderboard'] = array_values(array_filter($state['leaderboard'], fn($l) => !isset($demoUids[(string)($l['studentUid'] ?? '')])));
+    $requests = is_array($state['passwordResetRequests'] ?? null) ? $state['passwordResetRequests'] : [];
+    $state['passwordResetRequests'] = array_values(array_filter($requests, fn($r) => !isset($demoUids[(string)($r['uid'] ?? '')])));
 
-    return ['user' => $user, 'profile' => $profile, 'changed' => $changed];
+    return count($state['users']) !== $beforeUsers ||
+        count($state['profiles']) !== $beforeProfiles ||
+        count($state['leaderboard']) !== $beforeLeaderboard;
 }
 
 function is_staff_role(?string $role): bool
@@ -645,13 +692,13 @@ function is_staff_role(?string $role): bool
 function promote_legacy_admin_if_needed(array &$state): bool
 {
     foreach ($state['users'] as $u) {
-        if (($u['role'] ?? '') === 'super_admin' && empty($u['isDemo'])) {
+        if (($u['role'] ?? '') === 'super_admin') {
             return false;
         }
     }
     foreach ($state['users'] as $i => $u) {
         $uid = (string)($u['uid'] ?? '');
-        if (($u['role'] ?? '') === 'admin' && empty($u['isDemo']) && !str_starts_with($uid, 'faculty_')) {
+        if (($u['role'] ?? '') === 'admin' && !str_starts_with($uid, 'faculty_')) {
             $state['users'][$i]['role'] = 'super_admin';
             foreach ($state['profiles'] as $j => $p) {
                 if (($p['uid'] ?? '') === $uid) {
@@ -667,120 +714,6 @@ function promote_legacy_admin_if_needed(array &$state): bool
         }
     }
     return false;
-}
-
-function ensure_demo_admin_account(array &$state): array
-{
-    $adminUid = 'demo_admin_01';
-    $adminEmail = 'demo.faculty@datacraft.academy';
-    $now = now_iso();
-    $changed = false;
-
-    $adminUser = null;
-    foreach ($state['users'] as $u) {
-        if (($u['uid'] ?? '') === $adminUid) {
-            $adminUser = $u;
-            break;
-        }
-    }
-    if (!$adminUser) {
-        $adminUser = [
-            'uid' => $adminUid,
-            'email' => $adminEmail,
-            'role' => 'admin',
-            'passwordHash' => password_hash(bin2hex(random_bytes(24)), PASSWORD_DEFAULT),
-            'isDemo' => true,
-            'createdAt' => $now,
-        ];
-        $state['users'][] = $adminUser;
-        $changed = true;
-    }
-
-    $adminProfile = null;
-    foreach ($state['profiles'] as $p) {
-        if (($p['uid'] ?? '') === $adminUid) {
-            $adminProfile = $p;
-            break;
-        }
-    }
-    if (!$adminProfile) {
-        $adminProfile = [
-            'id' => $adminUid,
-            'uid' => $adminUid,
-            'fullName' => 'Analytics Faculty (Demo)',
-            'email' => $adminEmail,
-            'phoneNumber' => 'Not provided',
-            'collegeName' => 'DataCraft Analytics Academy',
-            'degree' => 'Senior Faculty Mentor',
-            'graduationYear' => 2026,
-            'role' => 'admin',
-            'internshipStatus' => 'Active',
-            'programId' => DEFAULT_PROGRAM_ID,
-            'createdAt' => $now,
-            'updatedAt' => $now,
-        ];
-        $state['profiles'][] = $adminProfile;
-        $changed = true;
-    }
-
-    return ['user' => $adminUser, 'profile' => $adminProfile, 'changed' => $changed];
-}
-
-function ensure_demo_super_admin_account(array &$state): array
-{
-    $superUid = 'demo_super_admin_01';
-    $superEmail = 'demo.superadmin@datacraft.academy';
-    $now = now_iso();
-    $changed = false;
-
-    $superUser = null;
-    foreach ($state['users'] as $u) {
-        if (($u['uid'] ?? '') === $superUid) {
-            $superUser = $u;
-            break;
-        }
-    }
-    if (!$superUser) {
-        $superUser = [
-            'uid' => $superUid,
-            'email' => $superEmail,
-            'role' => 'super_admin',
-            'passwordHash' => password_hash(bin2hex(random_bytes(24)), PASSWORD_DEFAULT),
-            'isDemo' => true,
-            'createdAt' => $now,
-        ];
-        $state['users'][] = $superUser;
-        $changed = true;
-    }
-
-    $superProfile = null;
-    foreach ($state['profiles'] as $p) {
-        if (($p['uid'] ?? '') === $superUid) {
-            $superProfile = $p;
-            break;
-        }
-    }
-    if (!$superProfile) {
-        $superProfile = [
-            'id' => $superUid,
-            'uid' => $superUid,
-            'fullName' => 'Program Director (Super Admin)',
-            'email' => $superEmail,
-            'phoneNumber' => 'Not provided',
-            'collegeName' => 'DataCraft Analytics Academy',
-            'degree' => 'Super Administrator',
-            'graduationYear' => 2026,
-            'role' => 'super_admin',
-            'internshipStatus' => 'Active',
-            'programId' => DEFAULT_PROGRAM_ID,
-            'createdAt' => $now,
-            'updatedAt' => $now,
-        ];
-        $state['profiles'][] = $superProfile;
-        $changed = true;
-    }
-
-    return ['user' => $superUser, 'profile' => $superProfile, 'changed' => $changed];
 }
 
 function prefer_v2_records(array $items, callable $isV2, callable $isDeprecatedV1): array
@@ -973,27 +906,19 @@ function require_auth_user(array &$state, bool &$changed): array
             break;
         }
     }
-    if (!$user && $parsed['uid'] === 'demo_student_01' && $parsed['role'] === 'student') {
-        $demo = ensure_demo_student_account($state);
-        if ($demo['changed']) $changed = true;
-        $user = $demo['user'];
-    } elseif (!$user && $parsed['uid'] === 'demo_admin_01' && $parsed['role'] === 'admin') {
-        $demoAdmin = ensure_demo_admin_account($state);
-        if ($demoAdmin['changed']) $changed = true;
-        $user = $demoAdmin['user'];
-    } elseif (!$user && $parsed['uid'] === 'demo_super_admin_01' && $parsed['role'] === 'super_admin') {
-        $demoSuper = ensure_demo_super_admin_account($state);
-        if ($demoSuper['changed']) $changed = true;
-        $user = $demoSuper['user'];
-    }
     if (!$user || ($user['role'] ?? '') !== $parsed['role']) {
         send_error(401, 'Unauthorized: Invalid or expired session');
     }
-    if (is_staff_role($user['role'] ?? '')) {
-        $prof = find_profile_by_uid($state, $user['uid']);
-        if ($prof && ($prof['internshipStatus'] ?? '') === 'Suspended') {
-            send_error(401, 'Unauthorized: Account suspended');
-        }
+    $prof = find_profile_by_uid($state, (string)$user['uid']);
+    if (!$prof) {
+        send_error(401, 'Unauthorized: Invalid or expired session');
+    }
+    $status = (string)($prof['internshipStatus'] ?? '');
+    if ($status === 'Pending') {
+        send_error(401, 'Unauthorized: Account awaiting Super Admin approval');
+    }
+    if ($status === 'Suspended') {
+        send_error(401, 'Unauthorized: Account suspended');
     }
     return $parsed;
 }
@@ -1037,12 +962,6 @@ function resolve_staff_member(array $state, mixed $facultyUid): ?array
         }
     }
     send_error(400, 'Selected faculty member was not found.');
-}
-
-function is_demo_disabled(): bool
-{
-    $val = cfg('DISABLE_DEMO_LOGIN', false);
-    return $val === true || $val === 'true' || $val === '1';
 }
 
 // --- Route Matching ---
@@ -1105,33 +1024,44 @@ if ($method === 'GET' && $uriPath === '/api/auth/status') {
         if (promote_legacy_admin_if_needed($state)) {
             $changed = true;
         }
-        $adminClaimed = false;
+        $superAdminCount = 0;
+        $hasStaff = false;
         foreach ($state['users'] as $u) {
-            if (is_staff_role($u['role'] ?? '') && empty($u['isDemo'])) {
-                $adminClaimed = true;
-                break;
+            $role = (string)($u['role'] ?? '');
+            if ($role === 'super_admin') {
+                $superAdminCount++;
+            }
+            if (is_staff_role($role)) {
+                $hasStaff = true;
             }
         }
         $envPass = trim((string)cfg('ADMIN_PASSCODE', ''));
         return [
-            'adminClaimed' => $adminClaimed,
+            'adminClaimed' => $superAdminCount > 0 || $hasStaff,
             'envAdminConfigured' => strlen($envPass) >= 6,
-            'demoAdminEnabled' => !is_demo_disabled(),
+            'superAdminCount' => $superAdminCount,
         ];
-    }, true);
+    }, false);
     send_json(200, $status);
 }
 
 if ($method === 'POST' && $uriPath === '/api/auth/register') {
     $body = read_json_body();
     $result = with_db(function (array &$state, bool &$changed) use ($body) {
+        $rawRole = (string)($body['role'] ?? 'student');
+        $targetRole = $rawRole === 'super_admin'
+            ? 'super_admin'
+            : ($rawRole === 'admin' ? 'admin' : 'student');
+
         $email = normalize_email((string)($body['email'] ?? ''));
         if (!preg_match('/^[^\s@]+@[^\s@]+\.[^\s@]+$/', $email)) {
             send_error(400, 'Please enter a valid email address.');
         }
+
+        $minPasswordLen = $targetRole === 'student' ? 6 : 8;
         $password = is_string($body['password'] ?? null) ? $body['password'] : '';
-        if (strlen($password) < 6) {
-            send_error(400, 'Password must be at least 6 characters long.');
+        if (strlen($password) < $minPasswordLen) {
+            send_error(400, "Password must be at least {$minPasswordLen} characters long.");
         }
         foreach ($state['users'] as $u) {
             if (($u['email'] ?? '') === $email) {
@@ -1139,43 +1069,132 @@ if ($method === 'POST' && $uriPath === '/api/auth/register') {
             }
         }
 
-        $uid = make_safe_id('stu');
+        $activeSuperAdmins = [];
+        foreach ($state['users'] as $u) {
+            if (($u['role'] ?? '') !== 'super_admin') {
+                continue;
+            }
+            $prof = find_profile_by_uid($state, (string)($u['uid'] ?? ''));
+            if (!$prof || ($prof['internshipStatus'] ?? '') === 'Active') {
+                $activeSuperAdmins[] = $u;
+            }
+        }
+        $hasActiveSuperAdmin = count($activeSuperAdmins) > 0;
+
+        $authorizedByExistingSuperAdmin = false;
+        if ($targetRole === 'super_admin' && $hasActiveSuperAdmin) {
+            $passcode = is_string($body['superAdminAuthPasscode'] ?? null)
+                ? $body['superAdminAuthPasscode']
+                : '';
+            if (trim($passcode) !== '') {
+                $envPasscode = trim((string)cfg('ADMIN_PASSCODE', ''));
+                $matchesEnv = strlen($envPasscode) >= 6 && timing_safe_string_equal($passcode, $envPasscode);
+                $matchesActiveAdmin = false;
+                foreach ($activeSuperAdmins as $sa) {
+                    if (password_verify($passcode, (string)($sa['passwordHash'] ?? ''))) {
+                        $matchesActiveAdmin = true;
+                        break;
+                    }
+                }
+                if (!$matchesEnv && !$matchesActiveAdmin) {
+                    send_error(
+                        403,
+                        'Invalid Super Admin Authorization Passcode. Enter an active Super Admin password or leave it blank to request manual approval.'
+                    );
+                }
+                $authorizedByExistingSuperAdmin = true;
+            }
+        }
+
+        $autoActivateAccount = $targetRole === 'super_admin' && (!$hasActiveSuperAdmin || $authorizedByExistingSuperAdmin);
+
+        $cleanUsername = '';
+        if (is_string($body['username'] ?? null) && trim($body['username']) !== '') {
+            $cleanUsername = substr((string)preg_replace('/[^a-zA-Z0-9._\-]/', '', trim($body['username'])), 0, 40);
+        }
+
+        $uid = make_safe_id(
+            $targetRole === 'super_admin'
+                ? 'superadmin'
+                : ($targetRole === 'admin' ? 'faculty' : 'stu')
+        );
         $now = now_iso();
         $rawYear = is_numeric($body['graduationYear'] ?? null) ? (int)round((float)$body['graduationYear']) : 2026;
         $graduationYear = ($rawYear >= 2000 && $rawYear <= 2040) ? $rawYear : 2026;
 
+        $internshipStatus = $autoActivateAccount ? 'Active' : 'Pending';
+        $defaultTitle = $targetRole === 'super_admin'
+            ? 'Super Administrator'
+            : ($targetRole === 'admin' ? 'Analytics Faculty' : 'B.Tech / B.Sc');
+        $defaultName = $targetRole === 'super_admin'
+            ? 'Super Administrator'
+            : ($targetRole === 'admin' ? 'Analytics Faculty' : 'Intern Candidate');
+
         $user = [
             'uid' => $uid,
             'email' => $email,
-            'role' => 'student',
+            'role' => $targetRole,
             'passwordHash' => password_hash($password, PASSWORD_DEFAULT),
+            'encryptedPassword' => encrypt_credential_password($password),
             'createdAt' => $now,
         ];
         $profile = [
             'id' => $uid,
             'uid' => $uid,
-            'fullName' => normalize_bounded_string($body['fullName'] ?? '', 2, 120, 'Intern Candidate'),
+            'fullName' => normalize_bounded_string($body['fullName'] ?? '', 2, 120, $defaultName),
             'email' => $email,
             'phoneNumber' => normalize_bounded_string($body['phoneNumber'] ?? '', 5, 30, 'Not provided'),
-            'collegeName' => normalize_bounded_string($body['collegeName'] ?? '', 2, 160, 'Partner University'),
-            'degree' => normalize_bounded_string($body['degree'] ?? '', 2, 120, 'B.Tech / B.Sc'),
+            'collegeName' => normalize_bounded_string(
+                $body['collegeName'] ?? '',
+                2,
+                160,
+                $targetRole === 'student' ? 'Partner University' : 'DataCraft Analytics Academy'
+            ),
+            'degree' => normalize_bounded_string($body['degree'] ?? '', 2, 120, $defaultTitle),
             'graduationYear' => $graduationYear,
-            'role' => 'student',
-            'internshipStatus' => 'Active',
+            'role' => $targetRole,
+            'internshipStatus' => $internshipStatus,
             'programId' => DEFAULT_PROGRAM_ID,
             'createdAt' => $now,
             'updatedAt' => $now,
         ];
+        if ($cleanUsername !== '') {
+            $profile['username'] = $cleanUsername;
+        }
 
         $state['users'][] = $user;
         $state['profiles'][] = $profile;
-        recalculate_leaderboard_entry($state, $uid);
+        if ($targetRole === 'student') {
+            recalculate_leaderboard_entry($state, $uid);
+        }
         $changed = true;
 
+        if ($autoActivateAccount) {
+            return [
+                'pendingApproval' => false,
+                'token' => sign_session_token($user),
+                'user' => ['uid' => $user['uid'], 'email' => $user['email'], 'role' => $user['role']],
+                'profile' => $profile,
+                'message' => $authorizedByExistingSuperAdmin
+                    ? 'Super Admin account authorized and activated.'
+                    : 'Primary Super Admin account created and activated.',
+            ];
+        }
+
+        $roleLabel = $targetRole === 'super_admin'
+            ? 'Super Admin'
+            : ($targetRole === 'admin' ? 'Faculty / Admin' : 'Student');
+
         return [
-            'token' => sign_session_token($user),
-            'user' => ['uid' => $user['uid'], 'email' => $user['email'], 'role' => $user['role']],
-            'profile' => $profile,
+            'pendingApproval' => true,
+            'message' => "Your {$roleLabel} registration has been submitted! A Super Admin must approve your account before you can sign in.",
+            'account' => [
+                'uid' => $user['uid'],
+                'email' => $user['email'],
+                'role' => $user['role'],
+                'fullName' => $profile['fullName'],
+                'status' => 'Pending',
+            ],
         ];
     }, true);
     send_json(201, $result);
@@ -1186,13 +1205,13 @@ if ($method === 'POST' && $uriPath === '/api/auth/admin-setup') {
     $result = with_db(function (array &$state, bool &$changed) use ($body) {
         promote_legacy_admin_if_needed($state);
         foreach ($state['users'] as $u) {
-            if (is_staff_role($u['role'] ?? '') && empty($u['isDemo'])) {
-                send_error(403, 'Super Admin account has already been configured. Please sign in.');
+            if (($u['role'] ?? '') === 'super_admin') {
+                send_error(403, 'Super Admin account has already been configured. Please sign in or register for approval.');
             }
         }
         $envPass = trim((string)cfg('ADMIN_PASSCODE', ''));
         if (strlen($envPass) >= 6) {
-            send_error(403, 'Administrator access is managed by environment passcode. Use Staff Login to sign in.');
+            send_error(403, 'Administrator access is managed by environment passcode. Use Super Admin Sign In.');
         }
 
         $email = normalize_email((string)($body['email'] ?? ''));
@@ -1205,7 +1224,7 @@ if ($method === 'POST' && $uriPath === '/api/auth/admin-setup') {
         }
         foreach ($state['users'] as $u) {
             if (($u['email'] ?? '') === $email) {
-                send_error(409, 'This email is already registered as a student account.');
+                send_error(409, 'An account with this email already exists.');
             }
         }
 
@@ -1216,6 +1235,7 @@ if ($method === 'POST' && $uriPath === '/api/auth/admin-setup') {
             'email' => $email,
             'role' => 'super_admin',
             'passwordHash' => password_hash($password, PASSWORD_DEFAULT),
+            'encryptedPassword' => encrypt_credential_password($password),
             'createdAt' => $now,
         ];
         $profile = [
@@ -1270,7 +1290,7 @@ if ($method === 'POST' && $uriPath === '/api/auth/login') {
         if (
             in_array($expectedRole, ['admin', 'super_admin', 'staff'], true) &&
             strlen($envPass) >= 6 &&
-            hash_equals(hash('sha256', $password, true), hash('sha256', $envPass, true)) &&
+            timing_safe_string_equal($password, $envPass) &&
             ($envAdminEmail === '' || $email === $envAdminEmail)
         ) {
             $user = null;
@@ -1291,6 +1311,7 @@ if ($method === 'POST' && $uriPath === '/api/auth/login') {
                     'email' => $email,
                     'role' => 'super_admin',
                     'passwordHash' => password_hash($envPass, PASSWORD_DEFAULT),
+                    'encryptedPassword' => encrypt_credential_password($envPass),
                     'createdAt' => $now,
                 ];
                 $profile = [
@@ -1326,23 +1347,40 @@ if ($method === 'POST' && $uriPath === '/api/auth/login') {
             ];
         }
 
-        $user = null;
-        foreach ($state['users'] as $u) {
+        $uIdx = -1;
+        foreach ($state['users'] as $idx => $u) {
             if (($u['email'] ?? '') === $email) {
-                $user = $u;
+                $uIdx = $idx;
                 break;
             }
         }
+        $user = $uIdx >= 0 ? $state['users'][$uIdx] : null;
         if (!$user || !password_verify($password, (string)($user['passwordHash'] ?? ''))) {
             send_error(401, 'Invalid email or password.');
+        }
+
+        if (empty($user['encryptedPassword'])) {
+            $enc = encrypt_credential_password($password);
+            if ($enc !== '') {
+                $state['users'][$uIdx]['encryptedPassword'] = $enc;
+                $changed = true;
+            }
         }
 
         if ($expectedRole !== null) {
             $uRole = (string)($user['role'] ?? '');
             if ($expectedRole === 'student' && $uRole !== 'student') {
-                send_error(403, 'This account is a Faculty / Admin account. Please use the Faculty / Admin tab.');
+                send_error(403, 'This account is a Faculty / Admin account. Please select the matching sign-in role.');
             }
-            if (($expectedRole === 'staff' || $expectedRole === 'admin') && !is_staff_role($uRole)) {
+            if ($expectedRole === 'admin' && $uRole !== 'admin') {
+                send_error(
+                    403,
+                    $uRole === 'super_admin'
+                        ? 'This account is a Super Admin account. Please select Super Admin Sign In.'
+                        : 'This account does not have Faculty / Admin privileges. Please use Student Sign In.'
+                );
+            }
+            if ($expectedRole === 'staff' && !is_staff_role($uRole)) {
                 send_error(403, 'This account does not have Faculty or Super Admin privileges. Please use Student Sign In.');
             }
             if ($expectedRole === 'super_admin' && $uRole !== 'super_admin') {
@@ -1354,8 +1392,11 @@ if ($method === 'POST' && $uriPath === '/api/auth/login') {
         if (!$profile) {
             send_error(404, 'Account profile not found.');
         }
-        if (is_staff_role($user['role'] ?? '') && ($profile['internshipStatus'] ?? '') === 'Suspended') {
-            send_error(403, 'This faculty/admin account is suspended. Please contact a Super Admin.');
+        if (($profile['internshipStatus'] ?? '') === 'Pending') {
+            send_error(403, 'Your account is awaiting Super Admin approval. You will be able to sign in once approved.');
+        }
+        if (($profile['internshipStatus'] ?? '') === 'Suspended') {
+            send_error(403, 'This account has been suspended or declined. Please contact a Super Admin.');
         }
 
         return [
@@ -1367,53 +1408,138 @@ if ($method === 'POST' && $uriPath === '/api/auth/login') {
     send_json(200, $result);
 }
 
-if ($method === 'POST' && $uriPath === '/api/auth/demo-login') {
+if ($method === 'POST' && $uriPath === '/api/auth/forgot-password') {
     $body = read_json_body();
-    $rawRole = $body['role'] ?? '';
-    $role = in_array($rawRole, ['admin', 'student', 'super_admin'], true) ? (string)$rawRole : null;
-    if ($role === null) {
-        send_error(400, 'Please specify role: student, admin (Faculty), or super_admin.');
-    }
-    if (is_demo_disabled()) {
-        send_error(403, 'Demo sign-in is disabled in this environment.');
-    }
-    $result = with_db(function (array &$state, bool &$changed) use ($role) {
-        $demoStudent = ensure_demo_student_account($state);
-        if ($demoStudent['changed']) $changed = true;
-        if ($role === 'student') {
+    $result = with_db(function (array &$state, bool &$changed) use ($body) {
+        $email = normalize_email((string)($body['email'] ?? ''));
+        if (!preg_match('/^[^\s@]+@[^\s@]+\.[^\s@]+$/', $email)) {
+            send_error(400, 'Please enter a valid email address.');
+        }
+        $genericMessage = 'If an account exists for that email, a password reset request has been sent to the Super Admin. Once the Super Admin shares your 6-character reset code or new password, enter it below.';
+
+        $user = null;
+        foreach ($state['users'] as $u) {
+            if (($u['email'] ?? '') === $email) {
+                $user = $u;
+                break;
+            }
+        }
+        if (!$user) {
+            return ['ok' => true, 'message' => $genericMessage];
+        }
+
+        $profile = find_profile_by_uid($state, (string)$user['uid']);
+        if (!isset($state['passwordResetRequests']) || !is_array($state['passwordResetRequests'])) {
+            $state['passwordResetRequests'] = [];
+        }
+
+        $now = now_iso();
+        $cleanNote = normalize_bounded_string($body['note'] ?? '', 0, 300, '');
+        $existingIdx = -1;
+        foreach ($state['passwordResetRequests'] as $idx => $r) {
+            if (($r['uid'] ?? '') === $user['uid'] && ($r['status'] ?? '') !== 'Completed') {
+                $existingIdx = $idx;
+                break;
+            }
+        }
+
+        if ($existingIdx >= 0) {
+            $state['passwordResetRequests'][$existingIdx]['fullName'] = $profile['fullName'] ?? ($state['passwordResetRequests'][$existingIdx]['fullName'] ?? 'Portal User');
+            if ($cleanNote !== '') {
+                $state['passwordResetRequests'][$existingIdx]['note'] = $cleanNote;
+            }
+            $state['passwordResetRequests'][$existingIdx]['requestedAt'] = $now;
+        } else {
+            $newReq = [
+                'id' => make_safe_id('pwr'),
+                'uid' => $user['uid'],
+                'email' => $user['email'],
+                'fullName' => $profile['fullName'] ?? 'Portal User',
+                'role' => $user['role'],
+                'status' => 'Requested',
+                'requestedAt' => $now,
+            ];
+            if ($cleanNote !== '') {
+                $newReq['note'] = $cleanNote;
+            }
+            $state['passwordResetRequests'][] = $newReq;
+        }
+
+        $changed = true;
+        return ['ok' => true, 'message' => $genericMessage];
+    }, true);
+    send_json(200, $result);
+}
+
+if ($method === 'POST' && $uriPath === '/api/auth/reset-password') {
+    $body = read_json_body();
+    $result = with_db(function (array &$state, bool &$changed) use ($body) {
+        $email = normalize_email((string)($body['email'] ?? ''));
+        $code = is_string($body['resetCode'] ?? null) ? strtoupper(trim($body['resetCode'])) : '';
+        $newPassword = is_string($body['newPassword'] ?? null) ? $body['newPassword'] : '';
+
+        if (!preg_match('/^[^\s@]+@[^\s@]+\.[^\s@]+$/', $email)) {
+            send_error(400, 'Please enter a valid email address.');
+        }
+        if (strlen($code) < 4) {
+            send_error(400, 'Please enter the verification code issued by your Super Admin.');
+        }
+
+        $uIdx = -1;
+        foreach ($state['users'] as $idx => $u) {
+            if (($u['email'] ?? '') === $email) {
+                $uIdx = $idx;
+                break;
+            }
+        }
+        if ($uIdx < 0) {
+            send_error(400, 'Invalid or expired password reset verification code.');
+        }
+        $user = $state['users'][$uIdx];
+        $minLen = ($user['role'] ?? '') === 'student' ? 6 : 8;
+        if (strlen($newPassword) < $minLen) {
+            send_error(400, "New password must be at least {$minLen} characters long.");
+        }
+
+        $requests = is_array($state['passwordResetRequests'] ?? null) ? $state['passwordResetRequests'] : [];
+        $reqIdx = -1;
+        foreach ($requests as $idx => $r) {
+            if (($r['uid'] ?? '') === $user['uid'] && ($r['status'] ?? '') === 'Code Issued' && !empty($r['resetCode'])) {
+                $reqIdx = $idx;
+                break;
+            }
+        }
+        if ($reqIdx < 0) {
+            send_error(400, 'No active reset code found for this account. Please request a reset and ask your Super Admin to issue a code.');
+        }
+
+        $resetReq = $requests[$reqIdx];
+        if (!empty($resetReq['expiresAt'])) {
+            $expTs = strtotime((string)$resetReq['expiresAt']);
+            if ($expTs !== false && $expTs < time()) {
+                send_error(400, 'This reset code has expired. Please ask your Super Admin to issue a new code.');
+            }
+        }
+
+        if (!timing_safe_string_equal($code, strtoupper((string)($resetReq['resetCode'] ?? '')))) {
+            send_error(400, 'Invalid verification code. Please check with your Super Admin.');
+        }
+
+        $state['users'][$uIdx]['passwordHash'] = password_hash($newPassword, PASSWORD_DEFAULT);
+        $state['users'][$uIdx]['encryptedPassword'] = encrypt_credential_password($newPassword);
+        mark_user_reset_requests_completed($state, (string)$user['uid']);
+        $changed = true;
+
+        $profile = find_profile_by_uid($state, (string)$user['uid']);
+        if ($profile && ($profile['internshipStatus'] ?? '') === 'Pending') {
             return [
-                'token' => sign_session_token($demoStudent['user']),
-                'user' => [
-                    'uid' => $demoStudent['user']['uid'],
-                    'email' => $demoStudent['user']['email'],
-                    'role' => $demoStudent['user']['role'],
-                ],
-                'profile' => $demoStudent['profile'],
+                'ok' => true,
+                'message' => 'Password updated! Note that your account is still awaiting Super Admin approval before you can sign in.',
             ];
         }
-        if ($role === 'super_admin') {
-            $demoSuper = ensure_demo_super_admin_account($state);
-            if ($demoSuper['changed']) $changed = true;
-            return [
-                'token' => sign_session_token($demoSuper['user']),
-                'user' => [
-                    'uid' => $demoSuper['user']['uid'],
-                    'email' => $demoSuper['user']['email'],
-                    'role' => $demoSuper['user']['role'],
-                ],
-                'profile' => $demoSuper['profile'],
-            ];
-        }
-        $demoAdmin = ensure_demo_admin_account($state);
-        if ($demoAdmin['changed']) $changed = true;
         return [
-            'token' => sign_session_token($demoAdmin['user']),
-            'user' => [
-                'uid' => $demoAdmin['user']['uid'],
-                'email' => $demoAdmin['user']['email'],
-                'role' => $demoAdmin['user']['role'],
-            ],
-            'profile' => $demoAdmin['profile'],
+            'ok' => true,
+            'message' => 'Password updated successfully! You can now sign in with your new password.',
         ];
     }, true);
     send_json(200, $result);
@@ -1939,18 +2065,22 @@ if ($method === 'PUT' && preg_match('#^/api/admin/students/([^/]+)/status$#', $u
         if (!in_array($status, $allowed, true)) {
             send_error(400, 'Invalid internship status.');
         }
-        $found = false;
+        $idx = -1;
         foreach ($state['profiles'] as $i => $p) {
             if (($p['uid'] ?? '') === $studentUid) {
-                $state['profiles'][$i]['internshipStatus'] = $status;
-                $state['profiles'][$i]['updatedAt'] = now_iso();
-                $found = true;
+                $idx = $i;
                 break;
             }
         }
-        if (!$found) {
+        if ($idx < 0) {
             send_error(404, 'Student profile not found.');
         }
+        $currentStatus = (string)($state['profiles'][$idx]['internshipStatus'] ?? '');
+        if (($auth['role'] ?? '') !== 'super_admin' && ($currentStatus === 'Pending' || $status === 'Pending')) {
+            send_error(403, 'Only a Super Admin can approve or manage pending registrations.');
+        }
+        $state['profiles'][$idx]['internshipStatus'] = $status;
+        $state['profiles'][$idx]['updatedAt'] = now_iso();
         recalculate_leaderboard_entry($state, $studentUid);
         $changed = true;
     }, true);
@@ -2760,7 +2890,61 @@ if ($method === 'POST' && $uriPath === '/api/admin/seed') {
     send_json(200, $result);
 }
 
-// --- Super Admin Governance Routes ---
+// --- Super Admin Governance & Credential Vault Helpers ---
+
+function mark_user_reset_requests_completed(array &$state, string $targetUid): void
+{
+    if (!isset($state['passwordResetRequests']) || !is_array($state['passwordResetRequests'])) {
+        $state['passwordResetRequests'] = [];
+        return;
+    }
+    $now = now_iso();
+    foreach ($state['passwordResetRequests'] as $idx => $req) {
+        if (($req['uid'] ?? '') === $targetUid && ($req['status'] ?? '') !== 'Completed') {
+            $state['passwordResetRequests'][$idx]['status'] = 'Completed';
+            unset($state['passwordResetRequests'][$idx]['resetCode'], $state['passwordResetRequests'][$idx]['expiresAt']);
+            $state['passwordResetRequests'][$idx]['resolvedAt'] = $now;
+        }
+    }
+}
+
+function build_managed_account_summary(array $user, ?array $profile): array
+{
+    $rawRole = (string)($user['role'] ?? 'student');
+    $role = ($rawRole === 'super_admin' || $rawRole === 'admin') ? $rawRole : 'student';
+    $defaultName = $role === 'super_admin'
+        ? 'Super Administrator'
+        : ($role === 'admin' ? 'Analytics Faculty' : 'Intern Candidate');
+
+    $summary = [
+        'uid' => $user['uid'],
+        'fullName' => $profile['fullName'] ?? $defaultName,
+        'email' => $profile['email'] ?? ($user['email'] ?? ''),
+        'role' => $role,
+        'internshipStatus' => $profile['internshipStatus'] ?? 'Active',
+        'visiblePassword' => decrypt_credential_password($user['encryptedPassword'] ?? null),
+        'createdAt' => $profile['createdAt'] ?? ($user['createdAt'] ?? now_iso()),
+    ];
+    if (!empty($profile['username'])) {
+        $summary['username'] = $profile['username'];
+    }
+    if (!empty($profile['phoneNumber'])) {
+        $summary['phoneNumber'] = $profile['phoneNumber'];
+    }
+    if (!empty($profile['collegeName'])) {
+        $summary['collegeName'] = $profile['collegeName'];
+    }
+    if (!empty($profile['degree'])) {
+        $summary['degree'] = $profile['degree'];
+    }
+    if (!empty($profile['assignedFacultyName'])) {
+        $summary['assignedFacultyName'] = $profile['assignedFacultyName'];
+    }
+    if (!empty($profile['updatedAt'])) {
+        $summary['updatedAt'] = $profile['updatedAt'];
+    }
+    return $summary;
+}
 
 if ($method === 'GET' && $uriPath === '/api/super-admin/staff') {
     $staff = with_db(function (array &$state, bool &$changed) {
@@ -2779,7 +2963,7 @@ if ($method === 'GET' && $uriPath === '/api/super-admin/staff') {
                 'degree' => $prof['degree'] ?? ($role === 'super_admin' ? 'Super Administrator' : 'Analytics Faculty'),
                 'phoneNumber' => $prof['phoneNumber'] ?? 'Not provided',
                 'internshipStatus' => $prof['internshipStatus'] ?? 'Active',
-                'isDemo' => !empty($u['isDemo']),
+                'visiblePassword' => decrypt_credential_password($u['encryptedPassword'] ?? null),
                 'createdAt' => $prof['createdAt'] ?? ($u['createdAt'] ?? now_iso()),
                 'updatedAt' => $prof['updatedAt'] ?? ($u['createdAt'] ?? now_iso()),
             ];
@@ -2820,7 +3004,7 @@ if ($method === 'POST' && $uriPath === '/api/super-admin/staff') {
             $body['fullName'] ?? '',
             2,
             120,
-            $role === 'super_admin' ? 'Super Administrator' : 'Faculty Member'
+            $role === 'super_admin' ? 'Super Administrator' : 'Analytics Faculty'
         );
         $title = normalize_bounded_string(
             $body['title'] ?? '',
@@ -2835,6 +3019,7 @@ if ($method === 'POST' && $uriPath === '/api/super-admin/staff') {
             'email' => $email,
             'role' => $role,
             'passwordHash' => password_hash($password, PASSWORD_DEFAULT),
+            'encryptedPassword' => encrypt_credential_password($password),
             'createdAt' => $now,
         ];
         $profile = [
@@ -2864,7 +3049,7 @@ if ($method === 'POST' && $uriPath === '/api/super-admin/staff') {
             'degree' => $title,
             'phoneNumber' => $phone,
             'internshipStatus' => 'Active',
-            'isDemo' => false,
+            'visiblePassword' => $password,
             'createdAt' => $now,
             'updatedAt' => $now,
         ];
@@ -2893,7 +3078,7 @@ if ($method === 'PUT' && preg_match('#^/api/super-admin/staff/([^/]+)$#', $uriPa
             }
         }
         if ($uIdx < 0 || $pIdx < 0) {
-            send_error(404, 'Staff account not found.');
+            send_error(404, 'Faculty or Admin account not found.');
         }
         $user = $state['users'][$uIdx];
         $profile = $state['profiles'][$pIdx];
@@ -2906,26 +3091,27 @@ if ($method === 'PUT' && preg_match('#^/api/super-admin/staff/([^/]+)$#', $uriPa
             : (($body['role'] ?? '') === 'admin' ? 'admin' : (($user['role'] ?? '') === 'super_admin' ? 'super_admin' : 'admin'));
         $nextStatus = ($body['internshipStatus'] ?? '') === 'Suspended'
             ? 'Suspended'
-            : (($body['internshipStatus'] ?? '') === 'Active' ? 'Active' : ($profile['internshipStatus'] ?? 'Active'));
+            : (($body['internshipStatus'] ?? '') === 'Active'
+                ? 'Active'
+                : (($body['internshipStatus'] ?? '') === 'Pending' ? 'Pending' : ($profile['internshipStatus'] ?? 'Active')));
 
         if ($targetUid === $auth['uid'] && $nextRole !== 'super_admin') {
             send_error(400, 'You cannot demote your own Super Admin role.');
         }
-        if ($targetUid === $auth['uid'] && $nextStatus === 'Suspended') {
-            send_error(400, 'You cannot suspend your own active account.');
+        if ($targetUid === $auth['uid'] && $nextStatus !== 'Active') {
+            send_error(400, 'You cannot suspend or deactivate your own active account.');
         }
 
-        $activeRealSupersAfter = 0;
+        $activeSupersAfter = 0;
         foreach ($state['users'] as $u) {
-            if (!empty($u['isDemo'])) continue;
             $p = find_profile_by_uid($state, (string)$u['uid']);
             $effRole = ($u['uid'] ?? '') === $targetUid ? $nextRole : ($u['role'] ?? '');
             $effStatus = ($u['uid'] ?? '') === $targetUid ? $nextStatus : ($p['internshipStatus'] ?? 'Active');
-            if ($effRole === 'super_admin' && $effStatus !== 'Suspended') {
-                $activeRealSupersAfter++;
+            if ($effRole === 'super_admin' && $effStatus === 'Active') {
+                $activeSupersAfter++;
             }
         }
-        if (empty($user['isDemo']) && ($user['role'] ?? '') === 'super_admin' && $activeRealSupersAfter === 0) {
+        if (($user['role'] ?? '') === 'super_admin' && ($profile['internshipStatus'] ?? 'Active') === 'Active' && $activeSupersAfter === 0) {
             send_error(400, 'At least one active Super Admin account must remain.');
         }
 
@@ -2934,16 +3120,20 @@ if ($method === 'PUT' && preg_match('#^/api/super-admin/staff/([^/]+)$#', $uriPa
                 send_error(400, 'New password must be at least 8 characters long.');
             }
             $user['passwordHash'] = password_hash($body['newPassword'], PASSWORD_DEFAULT);
+            $user['encryptedPassword'] = encrypt_credential_password($body['newPassword']);
+            mark_user_reset_requests_completed($state, $targetUid);
         }
 
         $now = now_iso();
         $user['role'] = $nextRole;
         $state['users'][$uIdx] = $user;
 
+        $nextFullName = array_key_exists('fullName', $body)
+            ? normalize_bounded_string($body['fullName'], 2, 120, $profile['fullName'] ?? 'Analytics Faculty')
+            : ($profile['fullName'] ?? 'Analytics Faculty');
+
         $updatedProfile = $profile;
-        if (array_key_exists('fullName', $body)) {
-            $updatedProfile['fullName'] = normalize_bounded_string($body['fullName'], 2, 120, $profile['fullName'] ?? 'Faculty Member');
-        }
+        $updatedProfile['fullName'] = $nextFullName;
         if (array_key_exists('title', $body)) {
             $updatedProfile['degree'] = normalize_bounded_string($body['title'], 2, 120, $nextRole === 'super_admin' ? 'Super Administrator' : 'Analytics Faculty');
         }
@@ -2954,6 +3144,28 @@ if ($method === 'PUT' && preg_match('#^/api/super-admin/staff/([^/]+)$#', $uriPa
         $updatedProfile['internshipStatus'] = $nextStatus;
         $updatedProfile['updatedAt'] = $now;
         $state['profiles'][$pIdx] = $updatedProfile;
+
+        if ($nextFullName !== ($profile['fullName'] ?? '')) {
+            foreach ($state['profiles'] as $idx => $p) {
+                if (($p['assignedFacultyUid'] ?? '') === $targetUid) {
+                    $state['profiles'][$idx]['assignedFacultyName'] = $nextFullName;
+                }
+            }
+            foreach ($state['modules'] as $idx => $mItem) {
+                if (($mItem['assignedFacultyUid'] ?? '') === $targetUid) {
+                    $state['modules'][$idx]['assignedFacultyName'] = $nextFullName;
+                }
+            }
+            foreach ($state['assignments'] as $idx => $aItem) {
+                if (($aItem['assignedFacultyUid'] ?? '') === $targetUid) {
+                    $state['assignments'][$idx]['assignedFacultyName'] = $nextFullName;
+                }
+                if (($aItem['createdByUid'] ?? '') === $targetUid) {
+                    $state['assignments'][$idx]['createdByName'] = $nextFullName;
+                }
+            }
+        }
+
         $changed = true;
 
         return [
@@ -2964,7 +3176,7 @@ if ($method === 'PUT' && preg_match('#^/api/super-admin/staff/([^/]+)$#', $uriPa
             'degree' => $updatedProfile['degree'],
             'phoneNumber' => $updatedProfile['phoneNumber'],
             'internshipStatus' => $updatedProfile['internshipStatus'],
-            'isDemo' => !empty($user['isDemo']),
+            'visiblePassword' => decrypt_credential_password($user['encryptedPassword'] ?? null),
             'createdAt' => $updatedProfile['createdAt'] ?? $now,
             'updatedAt' => $updatedProfile['updatedAt'],
         ];
@@ -2990,22 +3202,39 @@ if ($method === 'DELETE' && preg_match('#^/api/super-admin/staff/([^/]+)$#', $ur
         if (!$targetUser || !is_staff_role($targetUser['role'] ?? '')) {
             send_error(404, 'Faculty or Admin account not found.');
         }
-        if (!empty($targetUser['isDemo'])) {
-            send_error(400, 'Demo preview accounts cannot be deleted.');
-        }
         if (($targetUser['role'] ?? '') === 'super_admin') {
             $remaining = 0;
             foreach ($state['users'] as $u) {
-                if (empty($u['isDemo']) && ($u['uid'] ?? '') !== $targetUid && ($u['role'] ?? '') === 'super_admin') {
-                    $remaining++;
+                if (($u['uid'] ?? '') !== $targetUid && ($u['role'] ?? '') === 'super_admin') {
+                    $prof = find_profile_by_uid($state, (string)$u['uid']);
+                    if (!$prof || ($prof['internshipStatus'] ?? '') === 'Active') {
+                        $remaining++;
+                    }
                 }
             }
             if ($remaining === 0) {
-                send_error(400, 'At least one Super Admin account must remain.');
+                send_error(400, 'At least one active Super Admin account must remain.');
             }
         }
         $state['users'] = array_values(array_filter($state['users'], fn($u) => ($u['uid'] ?? '') !== $targetUid));
         $state['profiles'] = array_values(array_filter($state['profiles'], fn($p) => ($p['uid'] ?? '') !== $targetUid));
+        $requests = is_array($state['passwordResetRequests'] ?? null) ? $state['passwordResetRequests'] : [];
+        $state['passwordResetRequests'] = array_values(array_filter($requests, fn($r) => ($r['uid'] ?? '') !== $targetUid));
+        foreach ($state['profiles'] as $idx => $p) {
+            if (($p['assignedFacultyUid'] ?? '') === $targetUid) {
+                unset($state['profiles'][$idx]['assignedFacultyUid'], $state['profiles'][$idx]['assignedFacultyName']);
+            }
+        }
+        foreach ($state['modules'] as $idx => $mItem) {
+            if (($mItem['assignedFacultyUid'] ?? '') === $targetUid) {
+                unset($state['modules'][$idx]['assignedFacultyUid'], $state['modules'][$idx]['assignedFacultyName']);
+            }
+        }
+        foreach ($state['assignments'] as $idx => $aItem) {
+            if (($aItem['assignedFacultyUid'] ?? '') === $targetUid) {
+                unset($state['assignments'][$idx]['assignedFacultyUid'], $state['assignments'][$idx]['assignedFacultyName']);
+            }
+        }
         $changed = true;
     }, true);
     send_json(200, ['ok' => true]);
@@ -3048,6 +3277,7 @@ if ($method === 'POST' && $uriPath === '/api/super-admin/students') {
             'email' => $email,
             'role' => 'student',
             'passwordHash' => password_hash($password, PASSWORD_DEFAULT),
+            'encryptedPassword' => encrypt_credential_password($password),
             'createdAt' => $now,
         ];
         $profile = [
@@ -3129,6 +3359,8 @@ if ($method === 'PUT' && preg_match('#^/api/super-admin/students/([^/]+)$#', $ur
                 send_error(400, 'New password must be at least 6 characters long.');
             }
             $user['passwordHash'] = password_hash($body['newPassword'], PASSWORD_DEFAULT);
+            $user['encryptedPassword'] = encrypt_credential_password($body['newPassword']);
+            mark_user_reset_requests_completed($state, $targetUid);
         }
 
         $allowedStatuses = ['Active', 'Completed', 'Suspended', 'Pending'];
@@ -3201,12 +3433,11 @@ if ($method === 'DELETE' && preg_match('#^/api/super-admin/students/([^/]+)$#', 
         if (!$targetUser || ($targetUser['role'] ?? '') !== 'student') {
             send_error(404, 'Student account not found.');
         }
-        if (!empty($targetUser['isDemo'])) {
-            send_error(400, 'Demo preview accounts cannot be deleted.');
-        }
 
         $state['users'] = array_values(array_filter($state['users'], fn($u) => ($u['uid'] ?? '') !== $targetUid));
         $state['profiles'] = array_values(array_filter($state['profiles'], fn($p) => ($p['uid'] ?? '') !== $targetUid));
+        $requests = is_array($state['passwordResetRequests'] ?? null) ? $state['passwordResetRequests'] : [];
+        $state['passwordResetRequests'] = array_values(array_filter($requests, fn($r) => ($r['uid'] ?? '') !== $targetUid));
         $state['lessonProgress'] = array_values(array_filter($state['lessonProgress'], fn($lp) => ($lp['studentUid'] ?? '') !== $targetUid));
         $state['lessonNotes'] = array_values(array_filter($state['lessonNotes'], fn($ln) => ($ln['studentUid'] ?? '') !== $targetUid));
         $state['assignmentSubmissions'] = array_values(array_filter($state['assignmentSubmissions'], fn($s) => ($s['studentUid'] ?? '') !== $targetUid));
@@ -3222,6 +3453,233 @@ if ($method === 'DELETE' && preg_match('#^/api/super-admin/students/([^/]+)$#', 
                 );
             }
         }
+        $changed = true;
+    }, true);
+    send_json(200, ['ok' => true]);
+}
+
+if ($method === 'GET' && $uriPath === '/api/super-admin/credentials') {
+    $payload = with_db(function (array &$state, bool &$changed) {
+        $auth = require_auth_user($state, $changed);
+        require_super_admin_user($auth);
+        $accounts = [];
+        foreach ($state['users'] as $u) {
+            $prof = find_profile_by_uid($state, (string)($u['uid'] ?? ''));
+            $accounts[] = build_managed_account_summary($u, $prof);
+        }
+        $statusRank = static fn(string $s): int => match ($s) {
+            'Pending' => 0,
+            'Active' => 1,
+            'Completed' => 2,
+            default => 3,
+        };
+        $roleRank = static fn(string $r): int => match ($r) {
+            'super_admin' => 0,
+            'admin' => 1,
+            default => 2,
+        };
+        usort($accounts, function ($a, $b) use ($statusRank, $roleRank) {
+            $sDiff = $statusRank((string)$a['internshipStatus']) <=> $statusRank((string)$b['internshipStatus']);
+            if ($sDiff !== 0) return $sDiff;
+            $rDiff = $roleRank((string)$a['role']) <=> $roleRank((string)$b['role']);
+            if ($rDiff !== 0) return $rDiff;
+            return strcmp((string)$a['fullName'], (string)$b['fullName']);
+        });
+
+        $requests = is_array($state['passwordResetRequests'] ?? null) ? $state['passwordResetRequests'] : [];
+        usort($requests, fn($a, $b) => strcmp((string)($b['requestedAt'] ?? ''), (string)($a['requestedAt'] ?? '')));
+
+        return [
+            'accounts' => $accounts,
+            'resetRequests' => array_values($requests),
+        ];
+    }, false);
+    send_json(200, $payload);
+}
+
+if ($method === 'POST' && preg_match('#^/api/super-admin/approvals/([^/]+)/approve$#', $uriPath, $m)) {
+    $targetUid = urldecode($m[1]);
+    $account = with_db(function (array &$state, bool &$changed) use ($targetUid) {
+        $auth = require_auth_user($state, $changed);
+        require_super_admin_user($auth);
+        $user = null;
+        foreach ($state['users'] as $u) {
+            if (($u['uid'] ?? '') === $targetUid) {
+                $user = $u;
+                break;
+            }
+        }
+        $pIdx = -1;
+        foreach ($state['profiles'] as $i => $p) {
+            if (($p['uid'] ?? '') === $targetUid) {
+                $pIdx = $i;
+                break;
+            }
+        }
+        if (!$user || $pIdx < 0) {
+            send_error(404, 'Account not found.');
+        }
+        $state['profiles'][$pIdx]['internshipStatus'] = 'Active';
+        $state['profiles'][$pIdx]['updatedAt'] = now_iso();
+        if (($user['role'] ?? '') === 'student') {
+            recalculate_leaderboard_entry($state, $targetUid);
+        }
+        $changed = true;
+        return build_managed_account_summary($user, $state['profiles'][$pIdx]);
+    }, true);
+    send_json(200, ['account' => $account]);
+}
+
+if ($method === 'POST' && preg_match('#^/api/super-admin/approvals/([^/]+)/decline$#', $uriPath, $m)) {
+    $targetUid = urldecode($m[1]);
+    $account = with_db(function (array &$state, bool &$changed) use ($targetUid) {
+        $auth = require_auth_user($state, $changed);
+        require_super_admin_user($auth);
+        if ($targetUid === $auth['uid']) {
+            send_error(400, 'You cannot suspend your own currently signed-in account.');
+        }
+        $user = null;
+        foreach ($state['users'] as $u) {
+            if (($u['uid'] ?? '') === $targetUid) {
+                $user = $u;
+                break;
+            }
+        }
+        $pIdx = -1;
+        foreach ($state['profiles'] as $i => $p) {
+            if (($p['uid'] ?? '') === $targetUid) {
+                $pIdx = $i;
+                break;
+            }
+        }
+        if (!$user || $pIdx < 0) {
+            send_error(404, 'Account not found.');
+        }
+        if (($user['role'] ?? '') === 'super_admin' && ($state['profiles'][$pIdx]['internshipStatus'] ?? '') === 'Active') {
+            $remaining = 0;
+            foreach ($state['users'] as $u) {
+                if (($u['uid'] ?? '') !== $targetUid && ($u['role'] ?? '') === 'super_admin') {
+                    $prof = find_profile_by_uid($state, (string)$u['uid']);
+                    if (!$prof || ($prof['internshipStatus'] ?? '') === 'Active') {
+                        $remaining++;
+                    }
+                }
+            }
+            if ($remaining === 0) {
+                send_error(400, 'At least one active Super Admin must remain.');
+            }
+        }
+        $state['profiles'][$pIdx]['internshipStatus'] = 'Suspended';
+        $state['profiles'][$pIdx]['updatedAt'] = now_iso();
+        if (($user['role'] ?? '') === 'student') {
+            recalculate_leaderboard_entry($state, $targetUid);
+        }
+        $changed = true;
+        return build_managed_account_summary($user, $state['profiles'][$pIdx]);
+    }, true);
+    send_json(200, ['account' => $account]);
+}
+
+if ($method === 'POST' && preg_match('#^/api/super-admin/accounts/([^/]+)/regenerate-password$#', $uriPath, $m)) {
+    $targetUid = urldecode($m[1]);
+    $payload = with_db(function (array &$state, bool &$changed) use ($targetUid) {
+        $auth = require_auth_user($state, $changed);
+        require_super_admin_user($auth);
+        $uIdx = -1;
+        foreach ($state['users'] as $i => $u) {
+            if (($u['uid'] ?? '') === $targetUid) {
+                $uIdx = $i;
+                break;
+            }
+        }
+        $profile = find_profile_by_uid($state, $targetUid);
+        if ($uIdx < 0 || !$profile) {
+            send_error(404, 'Account not found.');
+        }
+        $newPassword = generate_readable_password(12);
+        $state['users'][$uIdx]['passwordHash'] = password_hash($newPassword, PASSWORD_DEFAULT);
+        $state['users'][$uIdx]['encryptedPassword'] = encrypt_credential_password($newPassword);
+        mark_user_reset_requests_completed($state, $targetUid);
+        $changed = true;
+        return [
+            'account' => build_managed_account_summary($state['users'][$uIdx], $profile),
+            'newPassword' => $newPassword,
+        ];
+    }, true);
+    send_json(200, $payload);
+}
+
+if ($method === 'PUT' && preg_match('#^/api/super-admin/accounts/([^/]+)/password$#', $uriPath, $m)) {
+    $targetUid = urldecode($m[1]);
+    $body = read_json_body();
+    $payload = with_db(function (array &$state, bool &$changed) use ($targetUid, $body) {
+        $auth = require_auth_user($state, $changed);
+        require_super_admin_user($auth);
+        $uIdx = -1;
+        foreach ($state['users'] as $i => $u) {
+            if (($u['uid'] ?? '') === $targetUid) {
+                $uIdx = $i;
+                break;
+            }
+        }
+        $profile = find_profile_by_uid($state, $targetUid);
+        if ($uIdx < 0 || !$profile) {
+            send_error(404, 'Account not found.');
+        }
+        $user = $state['users'][$uIdx];
+        $minLen = ($user['role'] ?? '') === 'student' ? 6 : 8;
+        $newPassword = is_string($body['newPassword'] ?? null) ? $body['newPassword'] : '';
+        if (strlen($newPassword) < $minLen) {
+            send_error(400, "Password must be at least {$minLen} characters long for this role.");
+        }
+        $state['users'][$uIdx]['passwordHash'] = password_hash($newPassword, PASSWORD_DEFAULT);
+        $state['users'][$uIdx]['encryptedPassword'] = encrypt_credential_password($newPassword);
+        mark_user_reset_requests_completed($state, $targetUid);
+        $changed = true;
+        return [
+            'account' => build_managed_account_summary($state['users'][$uIdx], $profile),
+            'newPassword' => $newPassword,
+        ];
+    }, true);
+    send_json(200, $payload);
+}
+
+if ($method === 'POST' && preg_match('#^/api/super-admin/password-resets/([^/]+)/issue-code$#', $uriPath, $m)) {
+    $requestId = urldecode($m[1]);
+    $resetRequest = with_db(function (array &$state, bool &$changed) use ($requestId) {
+        $auth = require_auth_user($state, $changed);
+        require_super_admin_user($auth);
+        if (!isset($state['passwordResetRequests']) || !is_array($state['passwordResetRequests'])) {
+            $state['passwordResetRequests'] = [];
+        }
+        $idx = -1;
+        foreach ($state['passwordResetRequests'] as $i => $r) {
+            if (($r['id'] ?? '') === $requestId) {
+                $idx = $i;
+                break;
+            }
+        }
+        if ($idx < 0) {
+            send_error(404, 'Password reset request not found.');
+        }
+        $code = generate_reset_code();
+        $expiresAt = gmdate('Y-m-d\TH:i:s.000\Z', time() + 30 * 60);
+        $state['passwordResetRequests'][$idx]['status'] = 'Code Issued';
+        $state['passwordResetRequests'][$idx]['resetCode'] = $code;
+        $state['passwordResetRequests'][$idx]['expiresAt'] = $expiresAt;
+        $changed = true;
+        return $state['passwordResetRequests'][$idx];
+    }, true);
+    send_json(200, ['resetRequest' => $resetRequest]);
+}
+
+if ($method === 'DELETE' && preg_match('#^/api/super-admin/password-resets/([^/]+)$#', $uriPath, $m)) {
+    $requestId = urldecode($m[1]);
+    with_db(function (array &$state, bool &$changed) use ($requestId) {
+        $auth = require_auth_user($state, $changed);
+        require_super_admin_user($auth);
+        $requests = is_array($state['passwordResetRequests'] ?? null) ? $state['passwordResetRequests'] : [];
+        $state['passwordResetRequests'] = array_values(array_filter($requests, fn($r) => ($r['id'] ?? '') !== $requestId));
         $changed = true;
     }, true);
     send_json(200, ['ok' => true]);

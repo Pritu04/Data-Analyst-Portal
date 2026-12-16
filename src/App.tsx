@@ -51,6 +51,7 @@ import {
 } from './components/admin/AdminGovernanceViews';
 import { AdminStaffView } from './components/admin/AdminStaffView';
 import { AdminTrackingView } from './components/admin/AdminTrackingView';
+import { AdminCredentialsApprovalsView } from './components/admin/AdminCredentialsApprovalsView';
 import * as portalService from './lib/portalService';
 import type { StaffAccountSummary } from './lib/portalService';
 import { syncDetailedTextCurriculum } from './lib/seedData';
@@ -67,6 +68,8 @@ import {
   LessonNote,
   LessonProgress,
   LessonResource,
+  ManagedAccountSummary,
+  PasswordResetRequest,
   Project,
   ProjectSubmission,
   Quiz,
@@ -146,6 +149,9 @@ function PortalWorkspace() {
   const [staffProfiles, setStaffProfiles] = useState<StaffProfileSummary[]>([]);
   const [staffAccounts, setStaffAccounts] = useState<StaffAccountSummary[]>([]);
   const [loadingStaff, setLoadingStaff] = useState(false);
+  const [managedAccounts, setManagedAccounts] = useState<ManagedAccountSummary[]>([]);
+  const [passwordResetRequests, setPasswordResetRequests] = useState<PasswordResetRequest[]>([]);
+  const [loadingCredentials, setLoadingCredentials] = useState(false);
 
   const loadStaffAccounts = useCallback(async () => {
     if (!currentUser || !isSuperAdmin) {
@@ -158,6 +164,22 @@ function PortalWorkspace() {
       setStaffAccounts(list);
     } finally {
       setLoadingStaff(false);
+    }
+  }, [currentUser, isSuperAdmin]);
+
+  const loadSuperAdminCredentials = useCallback(async () => {
+    if (!currentUser || !isSuperAdmin) {
+      setManagedAccounts([]);
+      setPasswordResetRequests([]);
+      return;
+    }
+    setLoadingCredentials(true);
+    try {
+      const vault = await portalService.fetchManagedCredentials();
+      setManagedAccounts(vault.accounts || []);
+      setPasswordResetRequests(vault.resetRequests || []);
+    } finally {
+      setLoadingCredentials(false);
     }
   }, [currentUser, isSuperAdmin]);
 
@@ -188,10 +210,19 @@ function PortalWorkspace() {
       setLeaderboard(data.leaderboard);
       setStaffProfiles(data.staffProfiles || []);
       if (isSuperAdmin) {
-        const list = await portalService.fetchStaffAccounts().catch(() => []);
-        setStaffAccounts(list);
+        const [staffList, vault] = await Promise.all([
+          portalService.fetchStaffAccounts().catch(() => []),
+          portalService
+            .fetchManagedCredentials()
+            .catch(() => ({ accounts: [], resetRequests: [] })),
+        ]);
+        setStaffAccounts(staffList);
+        setManagedAccounts(vault.accounts || []);
+        setPasswordResetRequests(vault.resetRequests || []);
       } else {
         setStaffAccounts([]);
+        setManagedAccounts([]);
+        setPasswordResetRequests([]);
       }
     } catch (err) {
       setDataError(err instanceof Error ? err.message : 'Unable to load portal data.');
@@ -272,6 +303,20 @@ function PortalWorkspace() {
   const evaluatedAsgnsCount = assignmentSubmissions.filter((s) => s.status === 'Evaluated').length;
   const evaluatedProjsCount = projectSubmissions.filter((s) => s.status === 'Evaluated').length;
 
+  const studentPasswordsMap = isSuperAdmin
+    ? Object.fromEntries(
+        managedAccounts
+          .filter((a) => a.role === 'student')
+          .map((a) => [a.uid, a.visiblePassword ?? null])
+      )
+    : {};
+  const pendingApprovalsCount = managedAccounts.filter(
+    (a) => a.internshipStatus === 'Pending'
+  ).length;
+  const openResetRequestsCount = passwordResetRequests.filter(
+    (r) => r.status !== 'Completed'
+  ).length;
+
   const previousTab =
     tabHistory.length > 0
       ? tabHistory[tabHistory.length - 1]
@@ -326,6 +371,8 @@ function PortalWorkspace() {
               projectSubmissions={projectSubmissions}
               evaluations={evaluations}
               quizAttempts={quizAttempts}
+              pendingApprovalsCount={pendingApprovalsCount}
+              openResetRequestsCount={openResetRequestsCount}
               onNavigate={navigateToTab}
             />
           )}
@@ -342,10 +389,20 @@ function PortalWorkspace() {
               staffProfiles={staffProfiles}
               programs={programs}
               isSuperAdmin={isSuperAdmin}
+              studentPasswords={studentPasswordsMap}
               onChangeStatus={async (uid, status) => {
                 await portalService.adminUpdateStudentStatus(uid, status);
                 await loadPortalData();
               }}
+              onRegeneratePassword={
+                isSuperAdmin
+                  ? async (uid) => {
+                      const res = await portalService.regenerateAccountPassword(uid);
+                      await loadPortalData();
+                      return res;
+                    }
+                  : undefined
+              }
               onUpdateCertificate={async (certId, updates) => {
                 const updated = await portalService.updateCertificateDetails(certId, updates);
                 await loadPortalData();
@@ -632,6 +689,42 @@ function PortalWorkspace() {
               quizAttempts={quizAttempts}
             />
           )}
+          {activeTab === 'credentials' && isSuperAdmin && (
+            <AdminCredentialsApprovalsView
+              currentUserUid={currentUser.uid}
+              accounts={managedAccounts}
+              resetRequests={passwordResetRequests}
+              loading={loadingCredentials}
+              onRefresh={loadSuperAdminCredentials}
+              onApproveAccount={async (uid) => {
+                await portalService.approvePendingAccount(uid);
+                await loadPortalData();
+              }}
+              onDeclineAccount={async (uid) => {
+                await portalService.declinePendingAccount(uid);
+                await loadPortalData();
+              }}
+              onRegeneratePassword={async (uid) => {
+                const res = await portalService.regenerateAccountPassword(uid);
+                await loadPortalData();
+                return res;
+              }}
+              onChangePassword={async (uid, newPassword) => {
+                const res = await portalService.changeAccountPassword(uid, newPassword);
+                await loadPortalData();
+                return res;
+              }}
+              onIssueResetCode={async (requestId) => {
+                const req = await portalService.issuePasswordResetCode(requestId);
+                await loadSuperAdminCredentials();
+                return req;
+              }}
+              onDismissResetRequest={async (requestId) => {
+                await portalService.dismissPasswordResetRequest(requestId);
+                await loadSuperAdminCredentials();
+              }}
+            />
+          )}
           {activeTab === 'staff' && isSuperAdmin && (
             <AdminStaffView
               currentUserUid={currentUser.uid}
@@ -644,15 +737,20 @@ function PortalWorkspace() {
               onOpenTracker={() => navigateToTab('tracking')}
               onCreateStaff={async (params) => {
                 await portalService.createStaffAccount(params);
-                await Promise.all([loadStaffAccounts(), loadPortalData()]);
+                await Promise.all([loadStaffAccounts(), loadSuperAdminCredentials(), loadPortalData()]);
               }}
               onUpdateStaff={async (uid, updates) => {
                 await portalService.updateStaffAccount(uid, updates);
-                await Promise.all([loadStaffAccounts(), loadPortalData()]);
+                await Promise.all([loadStaffAccounts(), loadSuperAdminCredentials(), loadPortalData()]);
+              }}
+              onRegeneratePassword={async (uid) => {
+                const res = await portalService.regenerateAccountPassword(uid);
+                await Promise.all([loadStaffAccounts(), loadSuperAdminCredentials(), loadPortalData()]);
+                return res;
               }}
               onDeleteStaff={async (uid) => {
                 await portalService.deleteStaffAccount(uid);
-                await Promise.all([loadStaffAccounts(), loadPortalData()]);
+                await Promise.all([loadStaffAccounts(), loadSuperAdminCredentials(), loadPortalData()]);
               }}
             />
           )}

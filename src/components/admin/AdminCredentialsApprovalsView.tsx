@@ -35,7 +35,9 @@ interface AdminCredentialsApprovalsViewProps {
     uid: string,
     newPassword: string
   ) => Promise<{ account: ManagedAccountSummary; newPassword: string }>;
-  onIssueResetCode: (requestId: string) => Promise<PasswordResetRequest>;
+  onIssueResetCode: (
+    requestId: string
+  ) => Promise<{ resetRequest: PasswordResetRequest; issuedCode: string }>;
   onDismissResetRequest: (requestId: string) => Promise<void>;
 }
 
@@ -64,6 +66,7 @@ export function AdminCredentialsApprovalsView({
   const [revealedUids, setRevealedUids] = useState<Record<string, boolean>>({});
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [issuedCodesById, setIssuedCodesById] = useState<Record<string, string>>({});
   const [notice, setNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   // Change password modal
@@ -230,10 +233,11 @@ export function AdminCredentialsApprovalsView({
     setBusyKey(`issue:${req.id}`);
     setNotice(null);
     try {
-      const updated = await onIssueResetCode(req.id);
+      const result = await onIssueResetCode(req.id);
+      setIssuedCodesById((prev) => ({ ...prev, [req.id]: result.issuedCode }));
       setNotice({
         type: 'success',
-        text: `Issued 6-character reset code ${updated.resetCode} for ${req.email}. Share this code with the user.`,
+        text: `Issued one-time 6-character reset code ${result.issuedCode} for ${req.email}. Share this code securely with the user (hashed in storage).`,
       });
     } catch (err) {
       setNotice({
@@ -487,6 +491,7 @@ export function AdminCredentialsApprovalsView({
           <div className="divide-y divide-slate-200">
             {resetRequests.map((req) => {
               const linkedAccount = accountByUid.get(req.uid);
+              const transientCode = issuedCodesById[req.id];
               return (
                 <div
                   key={req.id}
@@ -511,19 +516,23 @@ export function AdminCredentialsApprovalsView({
 
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-600">
                       <span className="font-medium text-slate-800">{req.email}</span>
+                      {linkedAccount?.phoneNumber &&
+                        linkedAccount.phoneNumber !== 'Not provided' && (
+                          <span>· {linkedAccount.phoneNumber}</span>
+                        )}
                       <span>· Requested {formatPortalDateTime(req.requestedAt)}</span>
                       {req.note && <span className="text-slate-500">· Note: &ldquo;{req.note}&rdquo;</span>}
                     </div>
 
-                    {req.status === 'Code Issued' && req.resetCode && (
+                    {req.status === 'Code Issued' && transientCode ? (
                       <div className="inline-flex items-center gap-2 mt-1.5 px-3 py-1.5 rounded-lg bg-blue-50 border border-blue-200 text-xs">
-                        <span className="text-blue-700 font-medium">Verification Code:</span>
+                        <span className="text-blue-700 font-medium">One-Time Code:</span>
                         <code className="font-mono font-bold text-blue-950 tracking-widest">
-                          {req.resetCode}
+                          {transientCode}
                         </code>
                         <button
                           type="button"
-                          onClick={() => copyText(`code:${req.id}`, req.resetCode || '')}
+                          onClick={() => copyText(`code:${req.id}`, transientCode)}
                           className="cursor-pointer inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-semibold text-blue-700 bg-white border border-blue-200 rounded hover:bg-blue-100"
                         >
                           {copiedKey === `code:${req.id}` ? (
@@ -539,7 +548,11 @@ export function AdminCredentialsApprovalsView({
                           )}
                         </button>
                       </div>
-                    )}
+                    ) : req.status === 'Code Issued' ? (
+                      <div className="inline-flex items-center gap-2 mt-1.5 px-3 py-1 rounded-lg bg-slate-100 border border-slate-200 text-[11px] text-slate-600">
+                        One-time code active (hashed in storage) — click Reissue Code to generate a new viewable code.
+                      </div>
+                    ) : null}
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2 shrink-0">

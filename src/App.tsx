@@ -715,9 +715,9 @@ function PortalWorkspace() {
                 return res;
               }}
               onIssueResetCode={async (requestId) => {
-                const req = await portalService.issuePasswordResetCode(requestId);
+                const res = await portalService.issuePasswordResetCode(requestId);
                 await loadSuperAdminCredentials();
-                return req;
+                return res;
               }}
               onDismissResetRequest={async (requestId) => {
                 await portalService.dismissPasswordResetRequest(requestId);
@@ -794,6 +794,15 @@ function PortalWorkspace() {
                 const res = await syncDetailedTextCurriculum(currentUser.uid);
                 await loadPortalData();
                 return res.message;
+              }}
+            />
+          )}
+          {activeTab === 'profile' && (
+            <StudentProfileView
+              profile={profile}
+              onSaveProfile={async (updates) => {
+                await portalService.updateStudentProfileDetails(currentUser.uid, updates);
+                await refreshProfile();
               }}
             />
           )}

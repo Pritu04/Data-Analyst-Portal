@@ -14,6 +14,7 @@ import {
   Lock,
   Mail,
   MonitorPlay,
+  Phone,
   ShieldCheck,
   TrendingUp,
   User,
@@ -23,7 +24,8 @@ import type { UserRole } from '../types/portal';
 import { ToolsYouLearnGrid } from './ProgramShowcaseBlocks';
 
 type AuthMode = 'signin' | 'register' | 'forgot';
-type ForgotStep = 'request' | 'verify';
+type ForgotStep = 'lookup' | 'verify';
+type RecoveryMethod = 'inbuilt' | 'code';
 
 const REMEMBERED_EMAIL_KEY = 'da_portal_remembered_email';
 
@@ -56,14 +58,17 @@ export function AuthPortal({ onOpenVerify }: AuthPortalProps) {
     registerAccount,
     loginWithEmail,
     setupFirstAdmin,
+    lookupPasswordResetAccount,
     requestPasswordReset,
+    resetPasswordInbuilt,
     resetPasswordWithCode,
     loadingAction,
   } = useAuth();
 
   const [mode, setMode] = useState<AuthMode>('signin');
   const [selectedRole, setSelectedRole] = useState<UserRole>('student');
-  const [forgotStep, setForgotStep] = useState<ForgotStep>('request');
+  const [forgotStep, setForgotStep] = useState<ForgotStep>('lookup');
+  const [recoveryMethod, setRecoveryMethod] = useState<RecoveryMethod>('inbuilt');
   const [showPassword, setShowPassword] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
@@ -76,9 +81,16 @@ export function AuthPortal({ onOpenVerify }: AuthPortalProps) {
   // Registration state
   const [fullName, setFullName] = useState('');
   const [username, setUsername] = useState('');
+  const [phoneNumber, setPhoneNumber] = useState('');
+  const [registerRecoveryPin, setRegisterRecoveryPin] = useState('');
   const [superAdminAuthPasscode, setSuperAdminAuthPasscode] = useState('');
 
   // Forgot password state
+  const [lookupIdentifier, setLookupIdentifier] = useState('');
+  const [recoveryEmail, setRecoveryEmail] = useState('');
+  const [recoveryPhone, setRecoveryPhone] = useState('');
+  const [recoveryPin, setRecoveryPin] = useState('');
+  const [codeIdentifier, setCodeIdentifier] = useState('');
   const [resetNote, setResetNote] = useState('');
   const [resetCode, setResetCode] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -121,6 +133,16 @@ export function AuthPortal({ onOpenVerify }: AuthPortalProps) {
     setErrorMsg('');
     setSuccessMsg('');
     setShowPassword(false);
+    if (nextMode === 'forgot') {
+      setForgotStep('lookup');
+      setRecoveryMethod('inbuilt');
+      const seededEmail = email.trim();
+      if (seededEmail) {
+        setLookupIdentifier(seededEmail);
+        setRecoveryEmail(seededEmail);
+        setCodeIdentifier(seededEmail);
+      }
+    }
   };
 
   const handleSignIn = async (e: React.FormEvent) => {
@@ -138,10 +160,16 @@ export function AuthPortal({ onOpenVerify }: AuthPortalProps) {
           setErrorMsg('Super Admin password must be at least 8 characters long.');
           return;
         }
+        if (registerRecoveryPin.trim() && !/^\d{4,8}$/.test(registerRecoveryPin.trim())) {
+          setErrorMsg('Recovery PIN must be 4 to 8 digits.');
+          return;
+        }
         await setupFirstAdmin({
           fullName: fullName.trim(),
           email,
           password,
+          phoneNumber: phoneNumber.trim() || undefined,
+          recoveryPin: registerRecoveryPin.trim() || undefined,
         });
       } else {
         await loginWithEmail(email, password, selectedRole);
@@ -165,6 +193,11 @@ export function AuthPortal({ onOpenVerify }: AuthPortalProps) {
       setErrorMsg(`Password must be at least ${minPassLen} characters long.`);
       return;
     }
+    const cleanPin = registerRecoveryPin.trim();
+    if (cleanPin && !/^\d{4,8}$/.test(cleanPin)) {
+      setErrorMsg('Recovery PIN must be 4 to 8 digits.');
+      return;
+    }
 
     persistRememberedEmail(email);
     try {
@@ -173,6 +206,8 @@ export function AuthPortal({ onOpenVerify }: AuthPortalProps) {
         fullName: fullName.trim(),
         username: username.trim() || undefined,
         email: email.trim(),
+        phoneNumber: phoneNumber.trim() || undefined,
+        recoveryPin: cleanPin || undefined,
         password,
         superAdminAuthPasscode:
           selectedRole === 'super_admin' && superAdminAuthPasscode.trim()
@@ -183,8 +218,49 @@ export function AuthPortal({ onOpenVerify }: AuthPortalProps) {
       if (outcome.pendingApproval) {
         setSuccessMsg(outcome.message);
         setPassword('');
+        setRegisterRecoveryPin('');
         setSuperAdminAuthPasscode('');
       }
+    } catch (err) {
+      setErrorMsg(formatAuthError(err));
+    }
+  };
+
+  const handleLookupAccount = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg('');
+    setSuccessMsg('');
+    const target = lookupIdentifier.trim();
+    try {
+      const res = await lookupPasswordResetAccount(target);
+      if (res.identifierType === 'email') {
+        setRecoveryEmail(target);
+      } else {
+        setRecoveryPhone(target);
+      }
+      setCodeIdentifier(target);
+      setForgotStep('verify');
+      setSuccessMsg(res.message);
+    } catch (err) {
+      setErrorMsg(formatAuthError(err));
+    }
+  };
+
+  const handleInbuiltReset = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg('');
+    setSuccessMsg('');
+    try {
+      const res = await resetPasswordInbuilt({
+        email: recoveryEmail.trim(),
+        phoneNumber: recoveryPhone.trim(),
+        recoveryPin: recoveryPin.trim() || undefined,
+        newPassword,
+      });
+      setSuccessMsg(res.message);
+      setEmail(recoveryEmail.trim());
+      setRecoveryPin('');
+      setNewPassword('');
     } catch (err) {
       setErrorMsg(formatAuthError(err));
     }
@@ -196,11 +272,10 @@ export function AuthPortal({ onOpenVerify }: AuthPortalProps) {
     setSuccessMsg('');
     try {
       const res = await requestPasswordReset({
-        email: email.trim(),
+        identifier: codeIdentifier.trim(),
         note: resetNote.trim() || undefined,
       });
       setSuccessMsg(res.message);
-      setForgotStep('verify');
     } catch (err) {
       setErrorMsg(formatAuthError(err));
     }
@@ -212,13 +287,16 @@ export function AuthPortal({ onOpenVerify }: AuthPortalProps) {
     setSuccessMsg('');
     try {
       const res = await resetPasswordWithCode({
-        email: email.trim(),
+        identifier: codeIdentifier.trim(),
         resetCode: resetCode.trim(),
         newPassword,
       });
       setSuccessMsg(res.message);
       setResetCode('');
       setNewPassword('');
+      if (codeIdentifier.includes('@')) {
+        setEmail(codeIdentifier.trim());
+      }
     } catch (err) {
       setErrorMsg(formatAuthError(err));
     }
@@ -500,7 +578,7 @@ export function AuthPortal({ onOpenVerify }: AuthPortalProps) {
                       ? selectedRole === 'super_admin' && adminStatus.superAdminCount === 0
                         ? 'Create the primary Super Admin account to unlock portal approvals and cohort governance.'
                         : 'Access your syllabus modules, interactive labs, projects, and certificate tracker.'
-                      : 'Super Admins receive a 6-character code on their registered email; Students and Faculty request a code from the Super Admin.'}
+                      : 'Look up your account by Email ID or Mobile Number, then reset immediately via Inbuilt verification or a one-time code from the Super Admin Console.'}
                 </p>
               </div>
 
@@ -575,19 +653,61 @@ export function AuthPortal({ onOpenVerify }: AuthPortalProps) {
               {mode === 'signin' && (
                 <form onSubmit={handleSignIn} className="space-y-4">
                   {showFirstRunAdminSetup && (
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                        Super Admin Full Name
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        value={fullName}
-                        onChange={(e) => setFullName(e.target.value)}
-                        placeholder="Program Director"
-                        className="w-full px-3.5 py-3 text-sm bg-slate-50/90 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:border-blue-600 focus:ring-4 focus:ring-blue-600/10"
-                      />
-                    </div>
+                    <>
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                          Super Admin Full Name
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          value={fullName}
+                          onChange={(e) => setFullName(e.target.value)}
+                          placeholder="Program Director"
+                          className="w-full px-3.5 py-3 text-sm bg-slate-50/90 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:border-blue-600 focus:ring-4 focus:ring-blue-600/10"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                          Mobile number{' '}
+                          <span className="font-normal text-slate-400">
+                            (for inbuilt password recovery)
+                          </span>
+                        </label>
+                        <div className="relative">
+                          <Phone className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                          <input
+                            type="tel"
+                            value={phoneNumber}
+                            onChange={(e) => setPhoneNumber(e.target.value)}
+                            placeholder="e.g., +91 98765 43210"
+                            className="w-full pl-10 pr-4 py-3 text-sm bg-slate-50/90 border border-slate-200 rounded-xl text-slate-900 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:border-blue-600 focus:ring-4 focus:ring-blue-600/10"
+                          />
+                        </div>
+                      </div>
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                          Recovery PIN{' '}
+                          <span className="font-normal text-slate-400">
+                            (optional, 4–8 digits)
+                          </span>
+                        </label>
+                        <div className="relative">
+                          <ShieldCheck className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                          <input
+                            type={showPassword ? 'text' : 'password'}
+                            inputMode="numeric"
+                            maxLength={8}
+                            value={registerRecoveryPin}
+                            onChange={(e) =>
+                              setRegisterRecoveryPin(e.target.value.replace(/\D/g, '').slice(0, 8))
+                            }
+                            placeholder="Optional 4–8 digit PIN for password reset"
+                            className="w-full pl-10 pr-4 py-3 text-sm font-mono bg-slate-50/90 border border-slate-200 rounded-xl text-slate-900 placeholder:text-slate-400 placeholder:font-sans focus:bg-white focus:outline-none focus:border-blue-600 focus:ring-4 focus:ring-blue-600/10"
+                          />
+                        </div>
+                      </div>
+                    </>
                   )}
 
                   <div>
@@ -763,6 +883,25 @@ export function AuthPortal({ onOpenVerify }: AuthPortalProps) {
 
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                      Mobile number{' '}
+                      <span className="font-normal text-slate-400">
+                        (for inbuilt password recovery)
+                      </span>
+                    </label>
+                    <div className="relative">
+                      <Phone className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="tel"
+                        value={phoneNumber}
+                        onChange={(e) => setPhoneNumber(e.target.value)}
+                        placeholder="e.g., +91 98765 43210"
+                        className="w-full pl-10 pr-4 py-2.5 text-sm bg-slate-50/90 border border-slate-200 rounded-xl text-slate-900 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:border-blue-600 focus:ring-4 focus:ring-blue-600/10"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                       Password
                       {selectedRole !== 'student' && (
                         <span className="font-normal text-slate-400"> (8+ characters)</span>
@@ -790,6 +929,29 @@ export function AuthPortal({ onOpenVerify }: AuthPortalProps) {
                     </div>
                   </div>
 
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                      Recovery PIN{' '}
+                      <span className="font-normal text-slate-400">
+                        (optional, 4–8 digits for password reset)
+                      </span>
+                    </label>
+                    <div className="relative">
+                      <ShieldCheck className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                      <input
+                        type={showPassword ? 'text' : 'password'}
+                        inputMode="numeric"
+                        maxLength={8}
+                        value={registerRecoveryPin}
+                        onChange={(e) =>
+                          setRegisterRecoveryPin(e.target.value.replace(/\D/g, '').slice(0, 8))
+                        }
+                        placeholder="Optional 4–8 digit PIN (or leave blank)"
+                        className="w-full pl-10 pr-4 py-2.5 text-sm font-mono bg-slate-50/90 border border-slate-200 rounded-xl text-slate-900 placeholder:text-slate-400 placeholder:font-sans focus:bg-white focus:outline-none focus:border-blue-600 focus:ring-4 focus:ring-blue-600/10"
+                      />
+                    </div>
+                  </div>
+
                   {(selectedRole === 'student' || selectedRole === 'admin') && (
                     <div className="flex items-start gap-2.5 pt-0.5 text-xs text-slate-500 leading-relaxed">
                       <KeyRound className="w-4 h-4 text-blue-600 shrink-0 mt-0.5" />
@@ -814,7 +976,7 @@ export function AuthPortal({ onOpenVerify }: AuthPortalProps) {
                           placeholder={
                             adminStatus.superAdminCount === 0
                               ? 'Not required for first Super Admin (activates immediately)'
-                              : 'Enter existing Super Admin password (or leave blank for approval)'
+                              : 'Enter existing Super Admin password'
                           }
                           className="w-full pl-10 pr-3.5 py-2.5 text-sm bg-slate-50/90 border border-slate-200 rounded-xl text-slate-900 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:border-blue-600 focus:ring-4 focus:ring-blue-600/10"
                         />
@@ -872,16 +1034,16 @@ export function AuthPortal({ onOpenVerify }: AuthPortalProps) {
                     <button
                       type="button"
                       onClick={() => {
-                        setForgotStep('request');
+                        setForgotStep('lookup');
                         setErrorMsg('');
                       }}
                       className={`cursor-pointer py-2 px-3 rounded-xl border text-xs font-semibold transition-all ${
-                        forgotStep === 'request'
+                        forgotStep === 'lookup'
                           ? 'bg-blue-50 border-blue-500 text-blue-800'
                           : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
                       }`}
                     >
-                      1. Request Reset
+                      1. Find Account
                     </button>
                     <button
                       type="button"
@@ -895,40 +1057,31 @@ export function AuthPortal({ onOpenVerify }: AuthPortalProps) {
                           : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
                       }`}
                     >
-                      2. Enter Reset Code
+                      2. Verify &amp; Reset
                     </button>
                   </div>
 
-                  {forgotStep === 'request' ? (
-                    <form onSubmit={handleRequestReset} className="space-y-4">
+                  {forgotStep === 'lookup' ? (
+                    <form onSubmit={handleLookupAccount} className="space-y-4">
                       <div>
                         <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                          Registered Account Email
+                          Registered Email ID or Mobile Number
                         </label>
                         <div className="relative">
                           <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
                           <input
-                            type="email"
+                            type="text"
                             required
-                            value={email}
-                            onChange={(e) => setEmail(e.target.value)}
-                            placeholder="you@example.com"
+                            value={lookupIdentifier}
+                            onChange={(e) => setLookupIdentifier(e.target.value)}
+                            placeholder="you@example.com or +91 98765 43210"
                             className="w-full pl-10 pr-4 py-3 text-sm bg-slate-50/90 border border-slate-200 rounded-xl text-slate-900 focus:bg-white focus:outline-none focus:border-blue-600 focus:ring-4 focus:ring-blue-600/10"
                           />
                         </div>
-                      </div>
-
-                      <div>
-                        <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                          Verification Note for Super Admin (Optional)
-                        </label>
-                        <input
-                          type="text"
-                          value={resetNote}
-                          onChange={(e) => setResetNote(e.target.value)}
-                          placeholder="e.g., Batch 2026 · last 4 digits of phone"
-                          className="w-full px-3.5 py-2.5 text-sm bg-slate-50/90 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:border-blue-600 focus:ring-4 focus:ring-blue-600/10"
-                        />
+                        <p className="text-[11px] text-slate-500 mt-1.5 leading-relaxed">
+                          No external email or SMS configuration is required. Look up your account to
+                          verify via your registered Email &amp; Mobile or a Super Admin code.
+                        </p>
                       </div>
 
                       <button
@@ -936,84 +1089,257 @@ export function AuthPortal({ onOpenVerify }: AuthPortalProps) {
                         disabled={loadingAction}
                         className="cursor-pointer w-full py-3.5 px-5 text-sm font-semibold text-white bg-gradient-to-r from-blue-600 to-blue-500 hover:from-blue-700 hover:to-blue-600 disabled:opacity-60 rounded-xl shadow-lg shadow-blue-600/25 inline-flex items-center justify-center gap-2 transition-all"
                       >
-                        <KeyRound className="w-4 h-4" />
-                        <span>
-                          {loadingAction ? 'Submitting Request...' : 'Request Password Reset'}
-                        </span>
+                        <span>{loadingAction ? 'Checking...' : 'Continue to Verification'}</span>
+                        <ArrowRight className="w-4 h-4" />
                       </button>
                     </form>
                   ) : (
-                    <form onSubmit={handleCompleteReset} className="space-y-4">
-                      <div>
-                        <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                          Registered Account Email
-                        </label>
-                        <div className="relative">
-                          <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                          <input
-                            type="email"
-                            required
-                            value={email}
-                            onChange={(e) => setEmail(e.target.value)}
-                            placeholder="you@example.com"
-                            className="w-full pl-10 pr-4 py-3 text-sm bg-slate-50/90 border border-slate-200 rounded-xl text-slate-900 focus:bg-white focus:outline-none focus:border-blue-600 focus:ring-4 focus:ring-blue-600/10"
-                          />
-                        </div>
+                    <div className="space-y-4">
+                      <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100/90 border border-slate-200/80 rounded-xl">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRecoveryMethod('inbuilt');
+                            setErrorMsg('');
+                          }}
+                          className={`cursor-pointer py-2 px-2.5 text-xs font-semibold rounded-lg transition-all whitespace-nowrap ${
+                            recoveryMethod === 'inbuilt'
+                              ? 'bg-blue-600 text-white shadow-sm'
+                              : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                        >
+                          Inbuilt (Email &amp; Mobile)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRecoveryMethod('code');
+                            setErrorMsg('');
+                          }}
+                          className={`cursor-pointer py-2 px-2.5 text-xs font-semibold rounded-lg transition-all whitespace-nowrap ${
+                            recoveryMethod === 'code'
+                              ? 'bg-blue-600 text-white shadow-sm'
+                              : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                        >
+                          Super Admin Code
+                        </button>
                       </div>
 
-                      <div>
-                        <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                          6-Character Verification Code (from Email or Super Admin)
-                        </label>
-                        <input
-                          type="text"
-                          required
-                          value={resetCode}
-                          onChange={(e) => setResetCode(e.target.value.toUpperCase())}
-                          placeholder="e.g. X7K9M2"
-                          className="w-full px-3.5 py-3 text-sm font-mono uppercase tracking-widest bg-slate-50/90 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:border-blue-600 focus:ring-4 focus:ring-blue-600/10"
-                        />
-                      </div>
+                      {recoveryMethod === 'inbuilt' ? (
+                        <form onSubmit={handleInbuiltReset} className="space-y-3.5">
+                          <div>
+                            <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                              Registered Email ID
+                            </label>
+                            <div className="relative">
+                              <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                              <input
+                                type="email"
+                                required
+                                value={recoveryEmail}
+                                onChange={(e) => setRecoveryEmail(e.target.value)}
+                                placeholder="you@example.com"
+                                className="w-full pl-10 pr-4 py-2.5 text-sm bg-slate-50/90 border border-slate-200 rounded-xl text-slate-900 focus:bg-white focus:outline-none focus:border-blue-600 focus:ring-4 focus:ring-blue-600/10"
+                              />
+                            </div>
+                          </div>
 
-                      <div>
-                        <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                          New Password
-                        </label>
-                        <div className="relative">
-                          <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                          <input
-                            type={showPassword ? 'text' : 'password'}
-                            required
-                            minLength={6}
-                            value={newPassword}
-                            onChange={(e) => setNewPassword(e.target.value)}
-                            placeholder="Enter your new password"
-                            className="w-full pl-10 pr-11 py-3 text-sm bg-slate-50/90 border border-slate-200 rounded-xl text-slate-900 focus:bg-white focus:outline-none focus:border-blue-600 focus:ring-4 focus:ring-blue-600/10"
-                          />
+                          <div>
+                            <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                              Registered Mobile Number
+                            </label>
+                            <div className="relative">
+                              <Phone className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                              <input
+                                type="tel"
+                                required
+                                value={recoveryPhone}
+                                onChange={(e) => setRecoveryPhone(e.target.value)}
+                                placeholder="+91 98765 43210"
+                                className="w-full pl-10 pr-4 py-2.5 text-sm bg-slate-50/90 border border-slate-200 rounded-xl text-slate-900 focus:bg-white focus:outline-none focus:border-blue-600 focus:ring-4 focus:ring-blue-600/10"
+                              />
+                            </div>
+                          </div>
+
+                          <div>
+                            <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                              Recovery PIN{' '}
+                              <span className="font-normal text-slate-400">
+                                (only if set during registration or in Profile)
+                              </span>
+                            </label>
+                            <div className="relative">
+                              <ShieldCheck className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                              <input
+                                type={showPassword ? 'text' : 'password'}
+                                inputMode="numeric"
+                                maxLength={8}
+                                value={recoveryPin}
+                                onChange={(e) =>
+                                  setRecoveryPin(e.target.value.replace(/\D/g, '').slice(0, 8))
+                                }
+                                placeholder="Leave blank if you did not set a PIN"
+                                className="w-full pl-10 pr-4 py-2.5 text-sm font-mono bg-slate-50/90 border border-slate-200 rounded-xl text-slate-900 placeholder:font-sans focus:bg-white focus:outline-none focus:border-blue-600 focus:ring-4 focus:ring-blue-600/10"
+                              />
+                            </div>
+                          </div>
+
+                          <div>
+                            <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                              New Password
+                            </label>
+                            <div className="relative">
+                              <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                              <input
+                                type={showPassword ? 'text' : 'password'}
+                                required
+                                minLength={6}
+                                value={newPassword}
+                                onChange={(e) => setNewPassword(e.target.value)}
+                                placeholder="Enter your new password"
+                                className="w-full pl-10 pr-11 py-2.5 text-sm bg-slate-50/90 border border-slate-200 rounded-xl text-slate-900 focus:bg-white focus:outline-none focus:border-blue-600 focus:ring-4 focus:ring-blue-600/10"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => setShowPassword(!showPassword)}
+                                className="cursor-pointer absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                                aria-label="Toggle password visibility"
+                              >
+                                {showPassword ? (
+                                  <EyeOff className="w-4 h-4" />
+                                ) : (
+                                  <Eye className="w-4 h-4" />
+                                )}
+                              </button>
+                            </div>
+                          </div>
+
                           <button
-                            type="button"
-                            onClick={() => setShowPassword(!showPassword)}
-                            className="cursor-pointer absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
-                            aria-label="Toggle password visibility"
+                            type="submit"
+                            disabled={loadingAction}
+                            className="cursor-pointer w-full py-3.5 px-5 text-sm font-semibold text-white bg-gradient-to-r from-blue-600 to-blue-500 hover:from-blue-700 hover:to-blue-600 disabled:opacity-60 rounded-xl shadow-lg shadow-blue-600/25 inline-flex items-center justify-center gap-2 transition-all"
                           >
-                            {showPassword ? (
-                              <EyeOff className="w-4 h-4" />
-                            ) : (
-                              <Eye className="w-4 h-4" />
-                            )}
+                            <KeyRound className="w-4 h-4" />
+                            <span>
+                              {loadingAction
+                                ? 'Verifying & Updating...'
+                                : 'Verify & Reset Password'}
+                            </span>
                           </button>
-                        </div>
-                      </div>
+                        </form>
+                      ) : (
+                        <div className="space-y-4">
+                          <form
+                            onSubmit={handleRequestReset}
+                            className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-3"
+                          >
+                            <div className="text-xs font-semibold text-slate-800">
+                              Request a one-time code from Super Admin
+                            </div>
+                            <input
+                              type="text"
+                              required
+                              value={codeIdentifier}
+                              onChange={(e) => setCodeIdentifier(e.target.value)}
+                              placeholder="Registered Email ID or Mobile Number"
+                              className="w-full px-3 py-2 text-sm bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-blue-600"
+                            />
+                            <input
+                              type="text"
+                              value={resetNote}
+                              onChange={(e) => setResetNote(e.target.value)}
+                              placeholder="Optional verification note (e.g., cohort batch)"
+                              className="w-full px-3 py-2 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-blue-600"
+                            />
+                            <button
+                              type="submit"
+                              disabled={loadingAction}
+                              className="cursor-pointer w-full py-2 px-4 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 disabled:opacity-60 rounded-lg inline-flex items-center justify-center gap-1.5"
+                            >
+                              <KeyRound className="w-3.5 h-3.5" />
+                              <span>
+                                {loadingAction ? 'Submitting...' : 'Request One-Time Reset Code'}
+                              </span>
+                            </button>
+                          </form>
 
-                      <button
-                        type="submit"
-                        disabled={loadingAction}
-                        className="cursor-pointer w-full py-3.5 px-5 text-sm font-semibold text-white bg-gradient-to-r from-blue-600 to-blue-500 hover:from-blue-700 hover:to-blue-600 disabled:opacity-60 rounded-xl shadow-lg shadow-blue-600/25 inline-flex items-center justify-center gap-2 transition-all"
-                      >
-                        <KeyRound className="w-4 h-4" />
-                        <span>{loadingAction ? 'Updating Password...' : 'Set New Password'}</span>
-                      </button>
-                    </form>
+                          <form onSubmit={handleCompleteReset} className="space-y-3">
+                            <div>
+                              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                                Registered Email ID or Mobile Number
+                              </label>
+                              <div className="relative">
+                                <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                                <input
+                                  type="text"
+                                  required
+                                  value={codeIdentifier}
+                                  onChange={(e) => setCodeIdentifier(e.target.value)}
+                                  placeholder="you@example.com or +91 98765 43210"
+                                  className="w-full pl-10 pr-4 py-2.5 text-sm bg-slate-50/90 border border-slate-200 rounded-xl text-slate-900 focus:bg-white focus:outline-none focus:border-blue-600 focus:ring-4 focus:ring-blue-600/10"
+                                />
+                              </div>
+                            </div>
+
+                            <div>
+                              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                                6-Character One-Time Reset Code
+                              </label>
+                              <input
+                                type="text"
+                                required
+                                value={resetCode}
+                                onChange={(e) => setResetCode(e.target.value.toUpperCase())}
+                                placeholder="e.g. X7K9M2"
+                                className="w-full px-3.5 py-2.5 text-sm font-mono uppercase tracking-widest bg-slate-50/90 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:border-blue-600 focus:ring-4 focus:ring-blue-600/10"
+                              />
+                            </div>
+
+                            <div>
+                              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                                New Password
+                              </label>
+                              <div className="relative">
+                                <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                                <input
+                                  type={showPassword ? 'text' : 'password'}
+                                  required
+                                  minLength={6}
+                                  value={newPassword}
+                                  onChange={(e) => setNewPassword(e.target.value)}
+                                  placeholder="Enter your new password"
+                                  className="w-full pl-10 pr-11 py-2.5 text-sm bg-slate-50/90 border border-slate-200 rounded-xl text-slate-900 focus:bg-white focus:outline-none focus:border-blue-600 focus:ring-4 focus:ring-blue-600/10"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => setShowPassword(!showPassword)}
+                                  className="cursor-pointer absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                                  aria-label="Toggle password visibility"
+                                >
+                                  {showPassword ? (
+                                    <EyeOff className="w-4 h-4" />
+                                  ) : (
+                                    <Eye className="w-4 h-4" />
+                                  )}
+                                </button>
+                              </div>
+                            </div>
+
+                            <button
+                              type="submit"
+                              disabled={loadingAction}
+                              className="cursor-pointer w-full py-3.5 px-5 text-sm font-semibold text-white bg-gradient-to-r from-blue-600 to-blue-500 hover:from-blue-700 hover:to-blue-600 disabled:opacity-60 rounded-xl shadow-lg shadow-blue-600/25 inline-flex items-center justify-center gap-2 transition-all"
+                            >
+                              <KeyRound className="w-4 h-4" />
+                              <span>
+                                {loadingAction ? 'Updating Password...' : 'Set New Password'}
+                              </span>
+                            </button>
+                          </form>
+                        </div>
+                      )}
+                    </div>
                   )}
 
                   <p className="text-xs text-slate-500 text-center pt-1">

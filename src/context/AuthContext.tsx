@@ -25,6 +25,7 @@ export interface AccountRegistrationPayload {
   username?: string;
   email: string;
   phoneNumber?: string;
+  recoveryPin?: string;
   collegeName?: string;
   degree?: string;
   graduationYear?: number;
@@ -76,13 +77,26 @@ interface AuthContextValue {
     fullName: string;
     email: string;
     password: string;
+    phoneNumber?: string;
+    recoveryPin?: string;
   }) => Promise<void>;
+  lookupPasswordResetAccount: (
+    identifier: string
+  ) => Promise<{ ok: boolean; identifierType: 'email' | 'phone'; message: string }>;
   requestPasswordReset: (params: {
-    email: string;
+    identifier?: string;
+    email?: string;
     note?: string;
   }) => Promise<{ ok: boolean; message: string }>;
-  resetPasswordWithCode: (params: {
+  resetPasswordInbuilt: (params: {
     email: string;
+    phoneNumber: string;
+    recoveryPin?: string;
+    newPassword: string;
+  }) => Promise<{ ok: boolean; message: string }>;
+  resetPasswordWithCode: (params: {
+    identifier?: string;
+    email?: string;
     resetCode: string;
     newPassword: string;
   }) => Promise<{ ok: boolean; message: string }>;
@@ -204,6 +218,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     fullName: string;
     email: string;
     password: string;
+    phoneNumber?: string;
+    recoveryPin?: string;
   }) => {
     setLoadingAction(true);
     try {
@@ -218,7 +234,26 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
-  const requestPasswordReset = async (params: { email: string; note?: string }) => {
+  const lookupPasswordResetAccount = async (identifier: string) => {
+    setLoadingAction(true);
+    try {
+      return await apiFetch<{ ok: boolean; identifierType: 'email' | 'phone'; message: string }>(
+        '/api/auth/forgot-password/lookup',
+        {
+          method: 'POST',
+          body: JSON.stringify({ identifier }),
+        }
+      );
+    } finally {
+      setLoadingAction(false);
+    }
+  };
+
+  const requestPasswordReset = async (params: {
+    identifier?: string;
+    email?: string;
+    note?: string;
+  }) => {
     setLoadingAction(true);
     try {
       return await apiFetch<{ ok: boolean; message: string }>('/api/auth/forgot-password', {
@@ -230,8 +265,26 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
-  const resetPasswordWithCode = async (params: {
+  const resetPasswordInbuilt = async (params: {
     email: string;
+    phoneNumber: string;
+    recoveryPin?: string;
+    newPassword: string;
+  }) => {
+    setLoadingAction(true);
+    try {
+      return await apiFetch<{ ok: boolean; message: string }>('/api/auth/reset-password-inbuilt', {
+        method: 'POST',
+        body: JSON.stringify(params),
+      });
+    } finally {
+      setLoadingAction(false);
+    }
+  };
+
+  const resetPasswordWithCode = async (params: {
+    identifier?: string;
+    email?: string;
     resetCode: string;
     newPassword: string;
   }) => {
@@ -287,7 +340,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         registerAccount,
         loginWithEmail,
         setupFirstAdmin,
+        lookupPasswordResetAccount,
         requestPasswordReset,
+        resetPasswordInbuilt,
         resetPasswordWithCode,
         logout,
         refreshProfile,

@@ -30,6 +30,9 @@ export interface PostgresPortalStateSnapshot {
     role: 'student' | 'admin' | 'super_admin';
     passwordHash: string;
     encryptedPassword?: string;
+    recoveryPinHash?: string;
+    recoveryFailedAttempts?: number;
+    recoveryLockedUntil?: string;
     createdAt: string;
   }>;
   profiles: UserProfile[];
@@ -52,6 +55,7 @@ export interface PostgresPortalStateSnapshot {
   certificates: Certificate[];
   leaderboard: LeaderboardEntry[];
   passwordResetRequests: PasswordResetRequest[];
+  recoveryLockouts?: Record<string, { failedAttempts: number; lockedUntil?: string }>;
   meta: {
     version: number;
     curriculumSeeded: boolean;
@@ -305,10 +309,16 @@ export async function initializePostgresSchema(): Promise<void> {
         role TEXT NOT NULL,
         password_hash TEXT NOT NULL,
         encrypted_password TEXT,
+        recovery_pin_hash TEXT,
+        recovery_failed_attempts INTEGER NOT NULL DEFAULT 0,
+        recovery_locked_until TEXT,
         created_at TEXT NOT NULL
       );
 
       ALTER TABLE portal_users ADD COLUMN IF NOT EXISTS encrypted_password TEXT;
+      ALTER TABLE portal_users ADD COLUMN IF NOT EXISTS recovery_pin_hash TEXT;
+      ALTER TABLE portal_users ADD COLUMN IF NOT EXISTS recovery_failed_attempts INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE portal_users ADD COLUMN IF NOT EXISTS recovery_locked_until TEXT;
 
       CREATE TABLE IF NOT EXISTS portal_profiles (
         id TEXT PRIMARY KEY,
@@ -501,15 +511,21 @@ export async function loadPortalStateFromPostgres(): Promise<PostgresPortalState
     `SELECT value FROM portal_meta WHERE key = $1`,
     ['portal_seed_meta']
   );
+  const lockoutsRes = await pool.query<{
+    value: Record<string, { failedAttempts: number; lockedUntil?: string }>;
+  }>(`SELECT value FROM portal_meta WHERE key = $1`, ['recovery_lockouts']);
   const usersRes = await pool.query<{
     uid: string;
     email: string;
     role: 'student' | 'admin' | 'super_admin';
     password_hash: string;
     encrypted_password: string | null;
+    recovery_pin_hash: string | null;
+    recovery_failed_attempts: number | null;
+    recovery_locked_until: string | null;
     created_at: string;
   }>(
-    `SELECT uid, email, role, password_hash, encrypted_password, created_at FROM portal_users`
+    `SELECT uid, email, role, password_hash, encrypted_password, recovery_pin_hash, recovery_failed_attempts, recovery_locked_until, created_at FROM portal_users`
   );
   const programsRes = await pool.query<{ data: InternshipProgram }>(
     `SELECT data FROM portal_programs`
@@ -572,6 +588,11 @@ export async function loadPortalStateFromPostgres(): Promise<PostgresPortalState
       role: u.role === 'super_admin' ? 'super_admin' : u.role === 'admin' ? 'admin' : 'student',
       passwordHash: u.password_hash,
       ...(u.encrypted_password ? { encryptedPassword: u.encrypted_password } : {}),
+      ...(u.recovery_pin_hash ? { recoveryPinHash: u.recovery_pin_hash } : {}),
+      ...(typeof u.recovery_failed_attempts === 'number' && u.recovery_failed_attempts > 0
+        ? { recoveryFailedAttempts: u.recovery_failed_attempts }
+        : {}),
+      ...(u.recovery_locked_until ? { recoveryLockedUntil: u.recovery_locked_until } : {}),
       createdAt: u.created_at,
     })),
     profiles: profilesRes.rows.map((r) => r.data),
@@ -594,6 +615,7 @@ export async function loadPortalStateFromPostgres(): Promise<PostgresPortalState
     certificates: certificatesRes.rows.map((r) => r.data),
     leaderboard: leaderboardRes.rows.map((r) => r.data),
     passwordResetRequests: passwordResetsRes.rows.map((r) => r.data),
+    recoveryLockouts: lockoutsRes.rows[0]?.value || {},
     meta: metaRes.rows[0]?.value || {
       version: 1,
       curriculumSeeded: programsRes.rows.length > 0,
@@ -662,6 +684,7 @@ function computeSnapshotHashes(state: PostgresPortalStateSnapshot): Record<strin
     certificates: hashSerialized(JSON.stringify(state.certificates)),
     leaderboard: hashSerialized(JSON.stringify(state.leaderboard)),
     passwordResetRequests: hashSerialized(JSON.stringify(state.passwordResetRequests)),
+    recoveryLockouts: hashSerialized(JSON.stringify(state.recoveryLockouts || {})),
   };
 }
 
@@ -686,24 +709,39 @@ async function writeStateDeltaToPostgres(state: PostgresPortalStateSnapshot): Pr
       );
     }
 
+    if (changed('recoveryLockouts')) {
+      await client.query(
+        `INSERT INTO portal_meta (key, value, updated_at)
+         VALUES ($1, $2::jsonb, NOW())
+         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`,
+        ['recovery_lockouts', JSON.stringify(state.recoveryLockouts || {})]
+      );
+    }
+
     if (changed('users')) {
       if (state.users.length === 0) {
         await client.query(`DELETE FROM portal_users`);
       } else {
         await client.query(
-          `INSERT INTO portal_users (uid, email, role, password_hash, encrypted_password, created_at)
-           SELECT * FROM UNNEST($1::text[], $2::text[], $3::text[], $4::text[], $5::text[], $6::text[])
+          `INSERT INTO portal_users (uid, email, role, password_hash, encrypted_password, recovery_pin_hash, recovery_failed_attempts, recovery_locked_until, created_at)
+           SELECT * FROM UNNEST($1::text[], $2::text[], $3::text[], $4::text[], $5::text[], $6::text[], $7::integer[], $8::text[], $9::text[])
            ON CONFLICT (uid) DO UPDATE SET
              email = EXCLUDED.email,
              role = EXCLUDED.role,
              password_hash = EXCLUDED.password_hash,
-             encrypted_password = EXCLUDED.encrypted_password`,
+             encrypted_password = EXCLUDED.encrypted_password,
+             recovery_pin_hash = EXCLUDED.recovery_pin_hash,
+             recovery_failed_attempts = EXCLUDED.recovery_failed_attempts,
+             recovery_locked_until = EXCLUDED.recovery_locked_until`,
           [
             state.users.map((u) => u.uid),
             state.users.map((u) => u.email),
             state.users.map((u) => u.role),
             state.users.map((u) => u.passwordHash),
             state.users.map((u) => u.encryptedPassword ?? null),
+            state.users.map((u) => u.recoveryPinHash ?? null),
+            state.users.map((u) => Number(u.recoveryFailedAttempts) || 0),
+            state.users.map((u) => u.recoveryLockedUntil ?? null),
             state.users.map((u) => u.createdAt),
           ]
         );

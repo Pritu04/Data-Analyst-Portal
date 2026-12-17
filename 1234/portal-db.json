@@ -10090,6 +10090,7 @@
   "certificates": [],
   "leaderboard": [],
   "passwordResetRequests": [],
+  "recoveryLockouts": {},
   "meta": {
     "version": 4,
     "curriculumSeeded": true,

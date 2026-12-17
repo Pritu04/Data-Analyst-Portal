@@ -72,11 +72,13 @@ export async function getUserProfile(): Promise<UserProfile | null> {
 export async function updateStudentProfileDetails(
   _uid: string,
   updates: {
-    fullName: string;
-    phoneNumber: string;
-    collegeName: string;
-    degree: string;
-    graduationYear: number;
+    fullName?: string;
+    phoneNumber?: string;
+    collegeName?: string;
+    degree?: string;
+    graduationYear?: number;
+    recoveryPin?: string;
+    clearRecoveryPin?: boolean;
   }
 ): Promise<UserProfile> {
   const res = await apiFetch<{ profile: UserProfile }>('/api/profile', {
@@ -650,12 +652,11 @@ export async function changeAccountPassword(
 
 export async function issuePasswordResetCode(
   requestId: string
-): Promise<PasswordResetRequest> {
-  const res = await apiFetch<{ resetRequest: PasswordResetRequest }>(
+): Promise<{ resetRequest: PasswordResetRequest; issuedCode: string }> {
+  return apiFetch<{ resetRequest: PasswordResetRequest; issuedCode: string }>(
     `/api/super-admin/password-resets/${encodeURIComponent(requestId)}/issue-code`,
     { method: 'POST' }
   );
-  return res.resetRequest;
 }
 
 export async function dismissPasswordResetRequest(requestId: string): Promise<void> {

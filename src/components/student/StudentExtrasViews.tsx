@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ResponsiveContainer,
   BarChart,
@@ -8,7 +8,21 @@ import {
   Tooltip,
   CartesianGrid,
 } from 'recharts';
-import { Award, CheckCircle2, Download, FileText, Megaphone, Printer, Save, User } from 'lucide-react';
+import {
+  Award,
+  CheckCircle2,
+  Download,
+  Eye,
+  EyeOff,
+  FileText,
+  KeyRound,
+  Megaphone,
+  Phone,
+  Printer,
+  Save,
+  ShieldCheck,
+  User,
+} from 'lucide-react';
 import {
   Announcement,
   Assignment,
@@ -299,36 +313,82 @@ export function StudentProfileView({
 }: {
   profile: UserProfile;
   onSaveProfile: (updates: {
-    fullName: string;
-    phoneNumber: string;
-    collegeName: string;
-    degree: string;
-    graduationYear: number;
+    fullName?: string;
+    phoneNumber?: string;
+    collegeName?: string;
+    degree?: string;
+    graduationYear?: number;
+    recoveryPin?: string;
+    clearRecoveryPin?: boolean;
   }) => Promise<void>;
 }) {
+  const normalizedInitialPhone =
+    profile.phoneNumber && profile.phoneNumber !== 'Not provided' ? profile.phoneNumber : '';
+
   const [fullName, setFullName] = useState(profile.fullName);
-  const [phoneNumber, setPhoneNumber] = useState(profile.phoneNumber);
+  const [phoneNumber, setPhoneNumber] = useState(normalizedInitialPhone);
   const [collegeName, setCollegeName] = useState(profile.collegeName);
   const [degree, setDegree] = useState(profile.degree);
   const [graduationYear, setGraduationYear] = useState(String(profile.graduationYear));
+  const [recoveryPin, setRecoveryPin] = useState('');
+  const [showPin, setShowPin] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [removingPin, setRemovingPin] = useState(false);
   const [savedMsg, setSavedMsg] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
 
+  useEffect(() => {
+    setFullName(profile.fullName);
+    setPhoneNumber(
+      profile.phoneNumber && profile.phoneNumber !== 'Not provided' ? profile.phoneNumber : ''
+    );
+    setCollegeName(profile.collegeName);
+    setDegree(profile.degree);
+    setGraduationYear(String(profile.graduationYear));
+  }, [
+    profile.uid,
+    profile.fullName,
+    profile.phoneNumber,
+    profile.collegeName,
+    profile.degree,
+    profile.graduationYear,
+  ]);
+
+  const isStudent = profile.role === 'student';
+  const roleLabel =
+    profile.role === 'super_admin'
+      ? 'Super Admin'
+      : profile.role === 'admin'
+        ? 'Faculty / Admin'
+        : 'Student';
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setSaving(true);
     setSavedMsg('');
     setErrorMsg('');
+
+    const cleanPin = recoveryPin.trim();
+    if (cleanPin && !/^\d{4,8}$/.test(cleanPin)) {
+      setErrorMsg('Recovery PIN must be 4 to 8 digits.');
+      return;
+    }
+
+    setSaving(true);
     try {
       await onSaveProfile({
         fullName,
-        phoneNumber,
+        phoneNumber: phoneNumber.trim(),
         collegeName,
         degree,
         graduationYear: Number(graduationYear) || 2026,
+        ...(cleanPin ? { recoveryPin: cleanPin } : {}),
       });
-      setSavedMsg('Profile details updated.');
+      setRecoveryPin('');
+      setSavedMsg(
+        cleanPin
+          ? 'Profile details and Recovery PIN updated.'
+          : 'Profile details updated.'
+      );
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Unable to update profile.');
     } finally {
@@ -336,14 +396,36 @@ export function StudentProfileView({
     }
   };
 
+  const handleRemoveRecoveryPin = async () => {
+    setSavedMsg('');
+    setErrorMsg('');
+    setRemovingPin(true);
+    try {
+      await onSaveProfile({ clearRecoveryPin: true });
+      setRecoveryPin('');
+      setSavedMsg('Personal Recovery PIN removed.');
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to remove Recovery PIN.');
+    } finally {
+      setRemovingPin(false);
+    }
+  };
+
   return (
     <div className="max-w-2xl bg-white border border-slate-200 rounded-xl p-6 sm:p-8">
-      <div className="flex items-center gap-3 pb-5 border-b border-slate-200 mb-6">
-        <User className="w-5 h-5 text-blue-600" />
-        <div>
-          <h2 className="text-lg font-bold text-slate-900">Student Profile</h2>
-          <p className="text-xs text-slate-500">{profile.email}</p>
+      <div className="flex flex-wrap items-center justify-between gap-3 pb-5 border-b border-slate-200 mb-6">
+        <div className="flex items-center gap-3">
+          <User className="w-5 h-5 text-blue-600" />
+          <div>
+            <h2 className="text-lg font-bold text-slate-900">
+              {isStudent ? 'Student Profile & Recovery' : 'Account Profile & Recovery'}
+            </h2>
+            <p className="text-xs text-slate-500">{profile.email}</p>
+          </div>
         </div>
+        <span className="px-2.5 py-1 text-xs font-semibold rounded-md bg-blue-50 text-blue-700 border border-blue-200">
+          {roleLabel}
+        </span>
       </div>
 
       <form onSubmit={handleSubmit} className="space-y-4">
@@ -357,32 +439,62 @@ export function StudentProfileView({
             className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
           />
         </div>
+
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1">Phone Number</label>
-            <input
-              type="tel"
-              required
-              value={phoneNumber}
-              onChange={(e) => setPhoneNumber(e.target.value)}
-              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
-            />
+            <label className="block text-xs font-medium text-slate-700 mb-1">
+              Mobile Number
+            </label>
+            <div className="relative">
+              <Phone className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="tel"
+                value={phoneNumber}
+                onChange={(e) => setPhoneNumber(e.target.value)}
+                placeholder="+91 98765 43210"
+                className="w-full pl-9 pr-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+              />
+            </div>
+            <p className="text-[11px] text-slate-500 mt-1">
+              Used for inbuilt Forgot Password verification. Must be unique to your account.
+            </p>
           </div>
-          <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1">Graduation Year</label>
-            <input
-              type="number"
-              required
-              min={2015}
-              max={2035}
-              value={graduationYear}
-              onChange={(e) => setGraduationYear(e.target.value)}
-              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600 tabular-nums"
-            />
-          </div>
+
+          {isStudent ? (
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Graduation Year
+              </label>
+              <input
+                type="number"
+                required
+                min={2015}
+                max={2035}
+                value={graduationYear}
+                onChange={(e) => setGraduationYear(e.target.value)}
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600 tabular-nums"
+              />
+            </div>
+          ) : (
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Designation / Title
+              </label>
+              <input
+                type="text"
+                required
+                value={degree}
+                onChange={(e) => setDegree(e.target.value)}
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+              />
+            </div>
+          )}
         </div>
+
         <div>
-          <label className="block text-xs font-medium text-slate-700 mb-1">College Name</label>
+          <label className="block text-xs font-medium text-slate-700 mb-1">
+            {isStudent ? 'College Name' : 'Academy / Department'}
+          </label>
           <input
             type="text"
             required
@@ -391,15 +503,83 @@ export function StudentProfileView({
             className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
           />
         </div>
-        <div>
-          <label className="block text-xs font-medium text-slate-700 mb-1">Degree</label>
-          <input
-            type="text"
-            required
-            value={degree}
-            onChange={(e) => setDegree(e.target.value)}
-            className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
-          />
+
+        {isStudent && (
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">Degree</label>
+            <input
+              type="text"
+              required
+              value={degree}
+              onChange={(e) => setDegree(e.target.value)}
+              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+            />
+          </div>
+        )}
+
+        {/* Optional Personal Recovery PIN */}
+        <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <KeyRound className="w-4 h-4 text-blue-600" />
+              <span className="text-xs font-semibold text-slate-900">
+                Personal Recovery PIN (Optional)
+              </span>
+            </div>
+            <span
+              className={`inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-semibold rounded-md border ${
+                profile.hasRecoveryPin
+                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                  : 'bg-white text-slate-600 border-slate-200'
+              }`}
+            >
+              <ShieldCheck className="w-3 h-3" />
+              {profile.hasRecoveryPin ? 'PIN Configured' : 'Not Set'}
+            </span>
+          </div>
+
+          <p className="text-xs text-slate-600 leading-relaxed">
+            Add an optional 4 to 8 digit PIN for extra protection during inbuilt Email &amp; Mobile
+            password recovery. Your PIN is hashed before storage and kept private to your account.
+          </p>
+
+          <div className="flex flex-col sm:flex-row gap-2">
+            <div className="relative flex-1">
+              <input
+                type={showPin ? 'text' : 'password'}
+                inputMode="numeric"
+                pattern="\d{4,8}"
+                maxLength={8}
+                value={recoveryPin}
+                onChange={(e) => setRecoveryPin(e.target.value.replace(/\D/g, '').slice(0, 8))}
+                placeholder={
+                  profile.hasRecoveryPin
+                    ? 'Enter new 4–8 digit PIN to replace current PIN'
+                    : 'Enter 4–8 digit numeric PIN'
+                }
+                className="w-full pl-3 pr-10 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600 font-mono"
+              />
+              <button
+                type="button"
+                onClick={() => setShowPin((prev) => !prev)}
+                className="cursor-pointer absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                aria-label={showPin ? 'Hide Recovery PIN' : 'Show Recovery PIN'}
+              >
+                {showPin ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+              </button>
+            </div>
+
+            {profile.hasRecoveryPin && (
+              <button
+                type="button"
+                disabled={removingPin || saving}
+                onClick={handleRemoveRecoveryPin}
+                className="cursor-pointer px-3.5 py-2 text-xs font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap"
+              >
+                {removingPin ? 'Removing...' : 'Remove PIN'}
+              </button>
+            )}
+          </div>
         </div>
 
         {errorMsg && (
@@ -416,8 +596,8 @@ export function StudentProfileView({
 
         <button
           type="submit"
-          disabled={saving}
-          className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-60 rounded-lg transition-colors"
+          disabled={saving || removingPin}
+          className="cursor-pointer inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-60 rounded-lg transition-colors"
         >
           <Save className="w-4 h-4" />
           {saving ? 'Saving...' : 'Save Changes'}

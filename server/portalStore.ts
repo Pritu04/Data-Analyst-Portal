@@ -50,7 +50,20 @@ export interface StoredUser {
   role: UserRole;
   passwordHash: string;
   encryptedPassword?: string;
+  recoveryPinHash?: string;
+  recoveryFailedAttempts?: number;
+  recoveryLockedUntil?: string;
   createdAt: string;
+}
+
+export interface StoredPasswordResetRequest extends PasswordResetRequest {
+  resetCodeHash?: string;
+  resetCode?: string;
+}
+
+export interface RecoveryLockoutEntry {
+  failedAttempts: number;
+  lockedUntil?: string;
 }
 
 export interface SessionPayload {
@@ -82,7 +95,8 @@ interface PortalDbState {
   announcements: Announcement[];
   certificates: Certificate[];
   leaderboard: LeaderboardEntry[];
-  passwordResetRequests: PasswordResetRequest[];
+  passwordResetRequests: StoredPasswordResetRequest[];
+  recoveryLockouts?: Record<string, RecoveryLockoutEntry>;
   meta: {
     version: number;
     curriculumSeeded: boolean;
@@ -137,6 +151,62 @@ function normalizeEmail(raw: string): string {
   return raw.trim().toLowerCase().slice(0, 160);
 }
 
+function extractPhoneDigits(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.toLowerCase() === 'not provided') return '';
+  return trimmed.replace(/\D/g, '');
+}
+
+function normalizePhoneNumberInput(raw: unknown, allowEmpty = true): string {
+  if (typeof raw !== 'string') {
+    if (allowEmpty) return 'Not provided';
+    throw Object.assign(new Error('Please enter a valid mobile number (7 to 15 digits).'), {
+      statusCode: 400,
+    });
+  }
+  const trimmed = raw.trim().replace(/\s+/g, ' ').slice(0, 30);
+  if (!trimmed || trimmed.toLowerCase() === 'not provided') {
+    if (allowEmpty) return 'Not provided';
+    throw Object.assign(new Error('Please enter a valid mobile number (7 to 15 digits).'), {
+      statusCode: 400,
+    });
+  }
+  if (!/^[+\d\s().-]+$/.test(trimmed)) {
+    throw Object.assign(new Error('Mobile number can only contain digits, +, spaces, dashes, or parentheses.'), {
+      statusCode: 400,
+    });
+  }
+  const digits = extractPhoneDigits(trimmed);
+  if (digits.length < 7 || digits.length > 15) {
+    throw Object.assign(new Error('Please enter a valid mobile number (7 to 15 digits).'), {
+      statusCode: 400,
+    });
+  }
+  return trimmed;
+}
+
+function assertUniquePhoneNumber(db: PortalDbState, phoneNumber: string, excludeUid?: string): void {
+  const digits = extractPhoneDigits(phoneNumber);
+  if (!digits) return;
+  const conflict = db.profiles.find(
+    (p) => p.uid !== excludeUid && extractPhoneDigits(p.phoneNumber) === digits
+  );
+  if (conflict) {
+    throw Object.assign(new Error('This mobile number is already registered to another account.'), {
+      statusCode: 409,
+    });
+  }
+}
+
+function toSelfProfile(user: StoredUser | undefined, profile: UserProfile): UserProfile {
+  const { hasRecoveryPin: _omit, ...cleanProfile } = profile;
+  return {
+    ...cleanProfile,
+    hasRecoveryPin: Boolean(user?.recoveryPinHash),
+  };
+}
+
 function normalizeBoundedString(
   raw: unknown,
   minLen: number,
@@ -163,10 +233,14 @@ export function sanitizeSafeUrl(raw: unknown, allowEmpty = true): string {
   return '';
 }
 
-function hashPassword(password: string): string {
+function hashScryptSecret(secret: string): string {
   const salt = crypto.randomBytes(16).toString('hex');
-  const derived = crypto.scryptSync(password, salt, 64).toString('hex');
+  const derived = crypto.scryptSync(secret, salt, 64).toString('hex');
   return `${salt}:${derived}`;
+}
+
+function hashPassword(password: string): string {
+  return hashScryptSecret(password);
 }
 
 function getCredentialVaultKey(): Buffer {
@@ -234,21 +308,153 @@ function generateResetCode(): string {
   return code;
 }
 
-function verifyPassword(password: string, storedHash: string): boolean {
+function verifyScryptSecret(secret: string, storedHash: string): boolean {
   const parts = storedHash.split(':');
   if (parts.length !== 2) return false;
   const [salt, expectedHex] = parts;
   if (!salt || !expectedHex || !/^[0-9a-f]+$/i.test(expectedHex)) return false;
-  const actualBuf = crypto.scryptSync(password, salt, 64);
+  const actualBuf = crypto.scryptSync(secret, salt, 64);
   const expectedBuf = Buffer.from(expectedHex, 'hex');
   if (actualBuf.length !== expectedBuf.length) return false;
   return crypto.timingSafeEqual(actualBuf, expectedBuf);
+}
+
+function verifyPassword(password: string, storedHash: string): boolean {
+  return verifyScryptSecret(password, storedHash);
 }
 
 function timingSafeStringEqual(a: string, b: string): boolean {
   const digestA = crypto.createHash('sha256').update(a).digest();
   const digestB = crypto.createHash('sha256').update(b).digest();
   return crypto.timingSafeEqual(digestA, digestB);
+}
+
+const MAX_RECOVERY_ATTEMPTS = 5;
+const RECOVERY_LOCKOUT_MS = 15 * 60 * 1000;
+
+function ensureLockoutsMap(db: PortalDbState): Record<string, RecoveryLockoutEntry> {
+  if (!db.recoveryLockouts || typeof db.recoveryLockouts !== 'object') {
+    db.recoveryLockouts = {};
+  }
+  return db.recoveryLockouts;
+}
+
+function buildRecoveryLockoutKeys(params: {
+  uid?: string;
+  email?: string;
+  phoneDigits?: string;
+}): string[] {
+  const keys: string[] = [];
+  if (params.uid) keys.push(`uid:${params.uid}`);
+  if (params.email) keys.push(`email:${params.email}`);
+  if (params.phoneDigits) keys.push(`phone:${params.phoneDigits}`);
+  return keys;
+}
+
+function assertRecoveryNotLocked(
+  db: PortalDbState,
+  keys: string[],
+  user?: StoredUser
+): void {
+  const now = Date.now();
+  const lockouts = ensureLockoutsMap(db);
+  let activeUntilMs = 0;
+
+  if (user?.recoveryLockedUntil) {
+    const ms = Date.parse(user.recoveryLockedUntil);
+    if (Number.isFinite(ms) && ms > now) {
+      activeUntilMs = Math.max(activeUntilMs, ms);
+    }
+  }
+
+  for (const key of keys) {
+    const entry = lockouts[key];
+    if (entry?.lockedUntil) {
+      const ms = Date.parse(entry.lockedUntil);
+      if (Number.isFinite(ms) && ms > now) {
+        activeUntilMs = Math.max(activeUntilMs, ms);
+      }
+    }
+  }
+
+  if (activeUntilMs > now) {
+    const mins = Math.max(1, Math.ceil((activeUntilMs - now) / 60000));
+    throw Object.assign(
+      new Error(
+        `Too many invalid verification attempts. Password recovery is locked for ${mins} minute${mins === 1 ? '' : 's'}. Please try again later or ask a Super Admin to reset your password.`
+      ),
+      { statusCode: 429 }
+    );
+  }
+}
+
+async function recordRecoveryFailure(
+  db: PortalDbState,
+  keys: string[],
+  user?: StoredUser
+): Promise<{ locked: boolean; remaining: number }> {
+  const now = Date.now();
+  const lockouts = ensureLockoutsMap(db);
+  let maxAttempts = 0;
+
+  if (user) {
+    const prevLockedMs = user.recoveryLockedUntil ? Date.parse(user.recoveryLockedUntil) : 0;
+    const baseAttempts =
+      Number.isFinite(prevLockedMs) && prevLockedMs > 0 && prevLockedMs <= now
+        ? 0
+        : Number(user.recoveryFailedAttempts) || 0;
+    const nextAttempts = baseAttempts + 1;
+    user.recoveryFailedAttempts = nextAttempts;
+    if (nextAttempts >= MAX_RECOVERY_ATTEMPTS) {
+      user.recoveryLockedUntil = new Date(now + RECOVERY_LOCKOUT_MS).toISOString();
+    } else {
+      delete user.recoveryLockedUntil;
+    }
+    maxAttempts = Math.max(maxAttempts, nextAttempts);
+  }
+
+  for (const key of keys) {
+    const existing = lockouts[key];
+    const prevLockedMs = existing?.lockedUntil ? Date.parse(existing.lockedUntil) : 0;
+    const baseAttempts =
+      Number.isFinite(prevLockedMs) && prevLockedMs > 0 && prevLockedMs <= now
+        ? 0
+        : Number(existing?.failedAttempts) || 0;
+    const nextAttempts = baseAttempts + 1;
+    lockouts[key] =
+      nextAttempts >= MAX_RECOVERY_ATTEMPTS
+        ? {
+            failedAttempts: nextAttempts,
+            lockedUntil: new Date(now + RECOVERY_LOCKOUT_MS).toISOString(),
+          }
+        : {
+            failedAttempts: nextAttempts,
+          };
+    maxAttempts = Math.max(maxAttempts, nextAttempts);
+  }
+
+  await persistDb(db);
+  return {
+    locked: maxAttempts >= MAX_RECOVERY_ATTEMPTS,
+    remaining: Math.max(0, MAX_RECOVERY_ATTEMPTS - maxAttempts),
+  };
+}
+
+function clearRecoveryFailures(
+  db: PortalDbState,
+  keys: string[],
+  user?: StoredUser
+): void {
+  const lockouts = ensureLockoutsMap(db);
+  for (const key of keys) {
+    delete lockouts[key];
+  }
+  if (user) {
+    user.recoveryFailedAttempts = 0;
+    delete user.recoveryLockedUntil;
+    delete lockouts[`uid:${user.uid}`];
+    delete lockouts[`email:${user.email}`];
+  }
 }
 
 export function signSessionToken(user: Pick<StoredUser, 'uid' | 'email' | 'role'>): string {
@@ -330,6 +536,7 @@ function emptyDbState(): PortalDbState {
     certificates: [],
     leaderboard: [],
     passwordResetRequests: [],
+    recoveryLockouts: {},
     meta: {
       version: 4,
       curriculumSeeded: false,
@@ -408,6 +615,10 @@ function readFileDbState(): PortalDbState | null {
     return {
       ...emptyDbState(),
       ...parsed,
+      recoveryLockouts:
+        parsed.recoveryLockouts && typeof parsed.recoveryLockouts === 'object'
+          ? parsed.recoveryLockouts
+          : {},
       meta: {
         version: typeof parsed.meta?.version === 'number' ? parsed.meta.version : 1,
         curriculumSeeded: Boolean(parsed.meta?.curriculumSeeded),
@@ -667,6 +878,8 @@ export async function setupFirstAdmin(params: {
   fullName: string;
   email: string;
   password: string;
+  phoneNumber?: string;
+  recoveryPin?: string;
 }): Promise<{ token: string; user: { uid: string; email: string; role: UserRole }; profile: UserProfile }> {
   const db = getDb();
   if (db.users.some((u) => u.role === 'super_admin')) {
@@ -698,6 +911,10 @@ export async function setupFirstAdmin(params: {
     });
   }
 
+  const phoneNumber = normalizePhoneNumberInput(params.phoneNumber, true);
+  assertUniquePhoneNumber(db, phoneNumber);
+  const recoveryPinHash = normalizeOptionalRecoveryPinHash(params.recoveryPin);
+
   const uid = makeSafeId('superadmin');
   const now = nowIso();
   const fullName = normalizeBoundedString(params.fullName, 2, 120, 'Super Administrator');
@@ -708,6 +925,7 @@ export async function setupFirstAdmin(params: {
     role: 'super_admin',
     passwordHash: hashPassword(params.password),
     encryptedPassword: encryptCredentialPassword(params.password),
+    ...(recoveryPinHash ? { recoveryPinHash } : {}),
     createdAt: now,
   };
   const profile: UserProfile = {
@@ -715,7 +933,7 @@ export async function setupFirstAdmin(params: {
     uid,
     fullName,
     email,
-    phoneNumber: 'Not provided',
+    phoneNumber,
     collegeName: 'DataCraft Analytics Academy',
     degree: 'Super Administrator',
     graduationYear: 2026,
@@ -734,7 +952,7 @@ export async function setupFirstAdmin(params: {
   return {
     token,
     user: { uid: user.uid, email: user.email, role: user.role },
-    profile,
+    profile: toSelfProfile(user, profile),
   };
 }
 
@@ -758,12 +976,23 @@ export type RegisterAccountResult =
       };
     };
 
+function normalizeOptionalRecoveryPinHash(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  if (!/^\d{4,8}$/.test(trimmed)) {
+    throw Object.assign(new Error('Recovery PIN must be 4 to 8 digits.'), { statusCode: 400 });
+  }
+  return hashScryptSecret(trimmed);
+}
+
 export async function registerAccount(params: {
   role?: UserRole;
   fullName: string;
   username?: string;
   email: string;
   phoneNumber?: string;
+  recoveryPin?: string;
   collegeName?: string;
   degree?: string;
   graduationYear?: number;
@@ -795,6 +1024,10 @@ export async function registerAccount(params: {
       statusCode: 409,
     });
   }
+
+  const phoneNumber = normalizePhoneNumberInput(params.phoneNumber, true);
+  assertUniquePhoneNumber(db, phoneNumber);
+  const recoveryPinHash = normalizeOptionalRecoveryPinHash(params.recoveryPin);
 
   const activeSuperAdmins = db.users.filter((u) => {
     if (u.role !== 'super_admin') return false;
@@ -865,6 +1098,7 @@ export async function registerAccount(params: {
     role: targetRole,
     passwordHash: hashPassword(params.password),
     encryptedPassword: encryptCredentialPassword(params.password),
+    ...(recoveryPinHash ? { recoveryPinHash } : {}),
     createdAt: now,
   };
 
@@ -890,7 +1124,7 @@ export async function registerAccount(params: {
     ),
     ...(cleanUsername ? { username: cleanUsername } : {}),
     email,
-    phoneNumber: normalizeBoundedString(params.phoneNumber, 5, 30, 'Not provided'),
+    phoneNumber,
     collegeName: normalizeBoundedString(
       params.collegeName,
       2,
@@ -919,7 +1153,7 @@ export async function registerAccount(params: {
       pendingApproval: false,
       token,
       user: { uid: user.uid, email: user.email, role: user.role },
-      profile,
+      profile: toSelfProfile(user, profile),
       message: authorizedByExistingSuperAdmin
         ? 'Super Admin account authorized and activated.'
         : 'Primary Super Admin account created and activated.',
@@ -1036,9 +1270,9 @@ export async function loginWithCredentials(params: {
       );
     }
     return {
-      token: signSessionToken(user),
-      user: { uid: user.uid, email: user.email, role: user.role },
-      profile,
+      token: signSessionToken(user!),
+      user: { uid: user!.uid, email: user!.email, role: user!.role },
+      profile: toSelfProfile(user, profile),
     };
   }
 
@@ -1104,41 +1338,80 @@ export async function loginWithCredentials(params: {
   return {
     token: signSessionToken(user),
     user: { uid: user.uid, email: user.email, role: user.role },
-    profile,
+    profile: toSelfProfile(user, profile),
   };
 }
 
 export function getUserProfileByUid(uid: string): UserProfile | null {
   const db = getDb();
-  return db.profiles.find((p) => p.uid === uid) || null;
+  const profile = db.profiles.find((p) => p.uid === uid);
+  if (!profile) return null;
+  const user = db.users.find((u) => u.uid === uid);
+  return toSelfProfile(user, profile);
 }
 
 export async function updateStudentProfile(
   uid: string,
   updates: {
-    fullName: string;
-    phoneNumber: string;
-    collegeName: string;
-    degree: string;
-    graduationYear: number;
+    fullName?: string;
+    phoneNumber?: string;
+    collegeName?: string;
+    degree?: string;
+    graduationYear?: number;
+    recoveryPin?: string;
+    clearRecoveryPin?: boolean;
   }
 ): Promise<UserProfile> {
   const db = getDb();
+  const uIdx = db.users.findIndex((u) => u.uid === uid);
   const idx = db.profiles.findIndex((p) => p.uid === uid);
-  if (idx < 0) {
+  if (idx < 0 || uIdx < 0) {
     throw Object.assign(new Error('Profile not found.'), { statusCode: 404 });
   }
-  const rawYear = Number(updates.graduationYear);
-  const graduationYear =
-    Number.isFinite(rawYear) && rawYear >= 2000 && rawYear <= 2040 ? Math.round(rawYear) : 2026;
-  const cleanName = normalizeBoundedString(updates.fullName, 2, 120, 'Intern Candidate');
 
+  const existing = db.profiles[idx];
+  const user = db.users[uIdx];
+
+  let nextPhone = existing.phoneNumber;
+  if (updates.phoneNumber !== undefined) {
+    nextPhone = normalizePhoneNumberInput(updates.phoneNumber, true);
+    assertUniquePhoneNumber(db, nextPhone, uid);
+  }
+
+  if (updates.clearRecoveryPin) {
+    delete user.recoveryPinHash;
+  } else if (typeof updates.recoveryPin === 'string' && updates.recoveryPin.trim().length > 0) {
+    const cleanPin = updates.recoveryPin.trim();
+    if (!/^\d{4,8}$/.test(cleanPin)) {
+      throw Object.assign(new Error('Recovery PIN must be 4 to 8 digits.'), { statusCode: 400 });
+    }
+    user.recoveryPinHash = hashScryptSecret(cleanPin);
+  }
+
+  const rawYear =
+    updates.graduationYear !== undefined ? Number(updates.graduationYear) : existing.graduationYear;
+  const graduationYear =
+    Number.isFinite(rawYear) && rawYear >= 2000 && rawYear <= 2040
+      ? Math.round(rawYear)
+      : existing.graduationYear;
+  const cleanName =
+    updates.fullName !== undefined
+      ? normalizeBoundedString(updates.fullName, 2, 120, existing.fullName)
+      : existing.fullName;
+
+  db.users[uIdx] = user;
   db.profiles[idx] = {
-    ...db.profiles[idx],
+    ...existing,
     fullName: cleanName,
-    phoneNumber: normalizeBoundedString(updates.phoneNumber, 5, 30, 'Not provided'),
-    collegeName: normalizeBoundedString(updates.collegeName, 2, 160, 'Partner University'),
-    degree: normalizeBoundedString(updates.degree, 2, 120, 'B.Tech / B.Sc'),
+    phoneNumber: nextPhone,
+    collegeName:
+      updates.collegeName !== undefined
+        ? normalizeBoundedString(updates.collegeName, 2, 160, existing.collegeName)
+        : existing.collegeName,
+    degree:
+      updates.degree !== undefined
+        ? normalizeBoundedString(updates.degree, 2, 120, existing.degree)
+        : existing.degree,
     graduationYear,
     updatedAt: nowIso(),
   };
@@ -1152,7 +1425,7 @@ export async function updateStudentProfile(
     };
   }
   await persistDb(db);
-  return db.profiles[idx];
+  return toSelfProfile(user, db.profiles[idx]);
 }
 
 // --- Portal Scoped Queries ---
@@ -1252,7 +1525,11 @@ export function getBootstrapData(uid: string, isAdmin: boolean) {
     ? [...db.certificates]
     : db.certificates.filter((c) => c.studentUid === uid);
 
-  const students = isAdmin ? db.profiles.filter((p) => p.role === 'student') : [];
+  const students = isAdmin
+    ? db.profiles
+        .filter((p) => p.role === 'student')
+        .map(({ hasRecoveryPin: _omit, ...rest }) => rest)
+    : [];
   const staffProfiles: StaffProfileSummary[] = isAdmin
     ? db.profiles
         .filter((p) => isStaffRole(p.role))
@@ -1267,20 +1544,32 @@ export function getBootstrapData(uid: string, isAdmin: boolean) {
         .sort((a, b) => a.fullName.localeCompare(b.fullName))
     : [];
 
-  const leaderboard = (isAdmin
+  const leaderboard: LeaderboardEntry[] = (isAdmin
     ? [...db.leaderboard]
     : db.leaderboard.filter((e) => e.isActive !== false)
-  ).sort((a, b) => {
-    const scoreDiff = computeLeaderboardScore(b) - computeLeaderboardScore(a);
-    if (scoreDiff !== 0) return scoreDiff;
-    if (b.avgAssignmentScore !== a.avgAssignmentScore) {
-      return b.avgAssignmentScore - a.avgAssignmentScore;
-    }
-    if (b.completedLessons !== a.completedLessons) {
-      return b.completedLessons - a.completedLessons;
-    }
-    return a.displayName.localeCompare(b.displayName);
-  });
+  )
+    .map((e) => ({
+      id: e.id,
+      studentUid: e.studentUid,
+      displayName: e.displayName,
+      completedLessons: e.completedLessons,
+      evaluatedAssignments: e.evaluatedAssignments,
+      totalAssignmentMarks: e.totalAssignmentMarks,
+      avgAssignmentScore: e.avgAssignmentScore,
+      isActive: e.isActive,
+      updatedAt: e.updatedAt,
+    }))
+    .sort((a, b) => {
+      const scoreDiff = computeLeaderboardScore(b) - computeLeaderboardScore(a);
+      if (scoreDiff !== 0) return scoreDiff;
+      if (b.avgAssignmentScore !== a.avgAssignmentScore) {
+        return b.avgAssignmentScore - a.avgAssignmentScore;
+      }
+      if (b.completedLessons !== a.completedLessons) {
+        return b.completedLessons - a.completedLessons;
+      }
+      return a.displayName.localeCompare(b.displayName);
+    });
 
   return {
     programs,
@@ -2469,7 +2758,8 @@ export async function createStaffAccount(params: {
     120,
     nextRole === 'super_admin' ? 'Super Administrator' : 'Analytics Faculty'
   );
-  const phoneNumber = normalizeBoundedString(params.phoneNumber, 5, 30, 'Not provided');
+  const phoneNumber = normalizePhoneNumberInput(params.phoneNumber, true);
+  assertUniquePhoneNumber(db, phoneNumber);
 
   const user: StoredUser = {
     uid,
@@ -2602,6 +2892,12 @@ export async function updateStaffAccount(
       ? normalizeBoundedString(updates.fullName, 2, 120, profile.fullName)
       : profile.fullName;
 
+  let nextPhone = profile.phoneNumber;
+  if (updates.phoneNumber !== undefined) {
+    nextPhone = normalizePhoneNumberInput(updates.phoneNumber, true);
+    assertUniquePhoneNumber(db, nextPhone, targetUid);
+  }
+
   db.profiles[pIdx] = {
     ...profile,
     fullName: nextFullName,
@@ -2614,10 +2910,7 @@ export async function updateStaffAccount(
             nextRole === 'super_admin' ? 'Super Administrator' : 'Analytics Faculty'
           )
         : profile.degree,
-    phoneNumber:
-      updates.phoneNumber !== undefined
-        ? normalizeBoundedString(updates.phoneNumber, 5, 30, profile.phoneNumber)
-        : profile.phoneNumber,
+    phoneNumber: nextPhone,
     role: nextRole,
     internshipStatus: nextStatus,
     updatedAt: now,
@@ -2759,6 +3052,9 @@ export async function createStudentBySuperAdmin(params: {
   const graduationYear =
     Number.isFinite(rawYear) && rawYear >= 2000 && rawYear <= 2040 ? Math.round(rawYear) : 2026;
 
+  const phoneNumber = normalizePhoneNumberInput(params.phoneNumber, true);
+  assertUniquePhoneNumber(db, phoneNumber);
+
   const uid = makeSafeId('stu');
   const now = nowIso();
   const user: StoredUser = {
@@ -2774,7 +3070,7 @@ export async function createStudentBySuperAdmin(params: {
     uid,
     fullName: normalizeBoundedString(params.fullName, 2, 120, 'Intern Candidate'),
     email,
-    phoneNumber: normalizeBoundedString(params.phoneNumber, 5, 30, 'Not provided'),
+    phoneNumber,
     collegeName: normalizeBoundedString(params.collegeName, 2, 160, 'Partner University'),
     degree: normalizeBoundedString(params.degree, 2, 120, 'B.Tech / B.Sc'),
     graduationYear,
@@ -2880,6 +3176,12 @@ export async function updateStudentBySuperAdmin(
     assignedFacultyName = resolved?.fullName;
   }
 
+  let nextPhone = profile.phoneNumber;
+  if (updates.phoneNumber !== undefined) {
+    nextPhone = normalizePhoneNumberInput(updates.phoneNumber, true);
+    assertUniquePhoneNumber(db, nextPhone, targetUid);
+  }
+
   const nextProfile: UserProfile = {
     ...profile,
     fullName:
@@ -2887,10 +3189,7 @@ export async function updateStudentBySuperAdmin(
         ? normalizeBoundedString(updates.fullName, 2, 120, profile.fullName)
         : profile.fullName,
     email: nextEmail,
-    phoneNumber:
-      updates.phoneNumber !== undefined
-        ? normalizeBoundedString(updates.phoneNumber, 5, 30, 'Not provided')
-        : profile.phoneNumber,
+    phoneNumber: nextPhone,
     collegeName:
       updates.collegeName !== undefined
         ? normalizeBoundedString(updates.collegeName, 2, 160, profile.collegeName)
@@ -2963,12 +3262,18 @@ function markUserResetRequestsCompleted(db: PortalDbState, targetUid: string) {
       ? {
           ...req,
           status: 'Completed',
+          resetCodeHash: undefined,
           resetCode: undefined,
           expiresAt: undefined,
           resolvedAt: now,
         }
       : req
   );
+}
+
+function sanitizeResetRequest(req: StoredPasswordResetRequest): PasswordResetRequest {
+  const { resetCodeHash: _hash, resetCode: _plain, ...safe } = req;
+  return safe;
 }
 
 function buildManagedAccountSummary(
@@ -3022,9 +3327,9 @@ export function listAllManagedCredentials(): ManagedAccountSummary[] {
 export function listPasswordResetRequests(): PasswordResetRequest[] {
   const db = getDb();
   const requests = Array.isArray(db.passwordResetRequests) ? db.passwordResetRequests : [];
-  return [...requests].sort((a, b) =>
-    String(b.requestedAt || '').localeCompare(String(a.requestedAt || ''))
-  );
+  return [...requests]
+    .map(sanitizeResetRequest)
+    .sort((a, b) => String(b.requestedAt || '').localeCompare(String(a.requestedAt || '')));
 }
 
 export async function approveUserAccount(targetUid: string): Promise<ManagedAccountSummary> {
@@ -3102,6 +3407,7 @@ export async function regenerateUserPassword(
     passwordHash: hashPassword(newPassword),
     encryptedPassword: encryptCredentialPassword(newPassword),
   };
+  clearRecoveryFailures(db, [`uid:${targetUid}`, `email:${db.users[uIdx].email}`], db.users[uIdx]);
   markUserResetRequestsCompleted(db, targetUid);
   await persistDb(db);
   return {
@@ -3133,6 +3439,7 @@ export async function changeUserPasswordBySuperAdmin(
     passwordHash: hashPassword(newPassword),
     encryptedPassword: encryptCredentialPassword(newPassword),
   };
+  clearRecoveryFailures(db, [`uid:${targetUid}`, `email:${user.email}`], db.users[uIdx]);
   markUserResetRequestsCompleted(db, targetUid);
   await persistDb(db);
   return {
@@ -3141,23 +3448,74 @@ export async function changeUserPasswordBySuperAdmin(
   };
 }
 
+function parseRecoveryIdentifier(
+  db: PortalDbState,
+  rawIdentifier: string
+): {
+  kind: 'email' | 'phone';
+  normalized: string;
+  user?: StoredUser;
+  profile?: UserProfile;
+} {
+  const trimmed = typeof rawIdentifier === 'string' ? rawIdentifier.trim() : '';
+  if (!trimmed) {
+    throw Object.assign(new Error('Please enter your registered Email ID or Mobile Number.'), {
+      statusCode: 400,
+    });
+  }
+
+  if (trimmed.includes('@')) {
+    const email = normalizeEmail(trimmed);
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      throw Object.assign(new Error('Please enter a valid Email ID.'), { statusCode: 400 });
+    }
+    const user = db.users.find((u) => u.email === email);
+    const profile = user ? db.profiles.find((p) => p.uid === user.uid) : undefined;
+    return { kind: 'email', normalized: email, user, profile };
+  }
+
+  const digits = extractPhoneDigits(trimmed);
+  if (digits.length < 7 || digits.length > 15 || !/^[+\d\s().-]+$/.test(trimmed)) {
+    throw Object.assign(
+      new Error('Please enter a valid registered Email ID or Mobile Number (7 to 15 digits).'),
+      { statusCode: 400 }
+    );
+  }
+  const profile = db.profiles.find((p) => extractPhoneDigits(p.phoneNumber) === digits);
+  const user = profile ? db.users.find((u) => u.uid === profile.uid) : undefined;
+  return { kind: 'phone', normalized: digits, user, profile };
+}
+
+export function lookupPasswordResetAccount(identifier: string): {
+  ok: boolean;
+  identifierType: 'email' | 'phone';
+  message: string;
+} {
+  const db = getDb();
+  const parsed = parseRecoveryIdentifier(db, identifier);
+  return {
+    ok: true,
+    identifierType: parsed.kind,
+    message:
+      'Account lookup ready. Reset immediately using Inbuilt (Email & Mobile) verification or request a one-time code from the Super Admin Console.',
+  };
+}
+
 export async function requestPasswordReset(params: {
-  email: string;
+  identifier?: string;
+  email?: string;
   note?: string;
 }): Promise<{ ok: boolean; message: string }> {
   const db = getDb();
-  const email = normalizeEmail(params.email || '');
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-    throw Object.assign(new Error('Please enter a valid email address.'), { statusCode: 400 });
-  }
+  const parsed = parseRecoveryIdentifier(db, params.identifier || params.email || '');
   const genericMessage =
-    'If an account exists for that email, your reset request has been processed. Super Admins receive a 6-character verification code directly on their registered email; Students and Faculty receive their reset code or new password from the Super Admin.';
+    'If an account matches those details, a one-time reset request has been logged for the Super Admin Console. You can also reset immediately via Inbuilt (Email & Mobile) verification.';
 
-  const user = db.users.find((u) => u.email === email);
+  const user = parsed.user;
   if (!user) {
     return { ok: true, message: genericMessage };
   }
-  const profile = db.profiles.find((p) => p.uid === user.uid);
+  const profile = parsed.profile || db.profiles.find((p) => p.uid === user.uid);
   if (!Array.isArray(db.passwordResetRequests)) {
     db.passwordResetRequests = [];
   }
@@ -3170,6 +3528,7 @@ export async function requestPasswordReset(params: {
 
   const isSuperAdmin = user.role === 'super_admin';
   const generatedCode = isSuperAdmin ? generateResetCode() : undefined;
+  const resetCodeHash = generatedCode ? hashScryptSecret(generatedCode) : undefined;
   const expiresAt = isSuperAdmin
     ? new Date(Date.now() + 30 * 60 * 1000).toISOString()
     : undefined;
@@ -3179,7 +3538,7 @@ export async function requestPasswordReset(params: {
       ...db.passwordResetRequests[existingIdx],
       fullName: profile?.fullName || db.passwordResetRequests[existingIdx].fullName,
       status: isSuperAdmin ? 'Code Issued' : db.passwordResetRequests[existingIdx].status,
-      ...(isSuperAdmin ? { resetCode: generatedCode, expiresAt } : {}),
+      ...(isSuperAdmin ? { resetCodeHash, resetCode: undefined, expiresAt } : {}),
       note: cleanNote || db.passwordResetRequests[existingIdx].note,
       requestedAt: now,
     };
@@ -3191,7 +3550,7 @@ export async function requestPasswordReset(params: {
       fullName: profile?.fullName || (isSuperAdmin ? 'Super Administrator' : 'Portal User'),
       role: user.role,
       status: isSuperAdmin ? 'Code Issued' : 'Requested',
-      ...(isSuperAdmin ? { resetCode: generatedCode, expiresAt } : {}),
+      ...(isSuperAdmin ? { resetCodeHash, expiresAt } : {}),
       note: cleanNote || undefined,
       requestedAt: now,
     });
@@ -3217,7 +3576,9 @@ export async function requestPasswordReset(params: {
   return { ok: true, message: genericMessage };
 }
 
-export async function issuePasswordResetCode(requestId: string): Promise<PasswordResetRequest> {
+export async function issuePasswordResetCode(
+  requestId: string
+): Promise<{ resetRequest: PasswordResetRequest; issuedCode: string }> {
   const db = getDb();
   if (!Array.isArray(db.passwordResetRequests)) {
     db.passwordResetRequests = [];
@@ -3228,10 +3589,11 @@ export async function issuePasswordResetCode(requestId: string): Promise<Passwor
   }
   const code = generateResetCode();
   const expiresAt = new Date(Date.now() + 30 * 60 * 1000).toISOString();
-  const updated: PasswordResetRequest = {
+  const updated: StoredPasswordResetRequest = {
     ...db.passwordResetRequests[idx],
     status: 'Code Issued',
-    resetCode: code,
+    resetCodeHash: hashScryptSecret(code),
+    resetCode: undefined,
     expiresAt,
   };
   db.passwordResetRequests[idx] = updated;
@@ -3245,7 +3607,10 @@ export async function issuePasswordResetCode(requestId: string): Promise<Passwor
     roleLabel: updated.role === 'super_admin' ? 'Super Admin' : updated.role === 'admin' ? 'Faculty / Admin' : 'Student',
   }).catch(() => {});
 
-  return updated;
+  return {
+    resetRequest: sanitizeResetRequest(updated),
+    issuedCode: code,
+  };
 }
 
 export async function dismissPasswordResetRequest(requestId: string): Promise<void> {
@@ -3258,32 +3623,77 @@ export async function dismissPasswordResetRequest(requestId: string): Promise<vo
   await persistDb(db);
 }
 
-export async function completePasswordResetWithCode(params: {
+export async function resetPasswordInbuilt(params: {
   email: string;
-  resetCode: string;
+  phoneNumber: string;
+  recoveryPin?: string;
   newPassword: string;
 }): Promise<{ ok: boolean; message: string }> {
   const db = getDb();
   const email = normalizeEmail(params.email || '');
-  const code = typeof params.resetCode === 'string' ? params.resetCode.trim().toUpperCase() : '';
-  const newPassword = typeof params.newPassword === 'string' ? params.newPassword : '';
-
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-    throw Object.assign(new Error('Please enter a valid email address.'), { statusCode: 400 });
+    throw Object.assign(new Error('Please enter a valid registered Email ID.'), { statusCode: 400 });
   }
-  if (!code || code.length < 4) {
-    throw Object.assign(new Error('Please enter the verification code issued by your Super Admin.'), {
+
+  const normalizedPhone = normalizePhoneNumberInput(params.phoneNumber, false);
+  const phoneDigits = extractPhoneDigits(normalizedPhone);
+  const newPassword = typeof params.newPassword === 'string' ? params.newPassword : '';
+  if (newPassword.length < 6) {
+    throw Object.assign(new Error('New password must be at least 6 characters long.'), {
       statusCode: 400,
     });
   }
 
   const userIdx = db.users.findIndex((u) => u.email === email);
-  if (userIdx < 0) {
-    throw Object.assign(new Error('Invalid or expired password reset verification code.'), {
-      statusCode: 400,
-    });
+  const user = userIdx >= 0 ? db.users[userIdx] : undefined;
+  const profile = user ? db.profiles.find((p) => p.uid === user.uid) : undefined;
+
+  const lockoutKeys = buildRecoveryLockoutKeys({
+    uid: user?.uid,
+    email,
+    phoneDigits,
+  });
+  assertRecoveryNotLocked(db, lockoutKeys, user);
+
+  if (profile?.internshipStatus === 'Suspended') {
+    throw Object.assign(
+      new Error('This account has been suspended. Contact a Super Admin for assistance.'),
+      { statusCode: 403 }
+    );
   }
-  const user = db.users[userIdx];
+
+  const storedDigits = profile ? extractPhoneDigits(profile.phoneNumber) : '';
+  const phoneMatches =
+    Boolean(user && profile && storedDigits.length >= 7) &&
+    timingSafeStringEqual(phoneDigits, storedDigits);
+
+  const providedPin = typeof params.recoveryPin === 'string' ? params.recoveryPin.trim() : '';
+  let pinMatches = true;
+  if (user?.recoveryPinHash) {
+    pinMatches =
+      /^\d{4,8}$/.test(providedPin) && verifyScryptSecret(providedPin, user.recoveryPinHash);
+  } else if (providedPin.length > 0) {
+    pinMatches = false;
+  }
+
+  if (!user || !profile || !phoneMatches || !pinMatches) {
+    const failure = await recordRecoveryFailure(db, lockoutKeys, user);
+    if (failure.locked) {
+      throw Object.assign(
+        new Error(
+          'Too many invalid verification attempts. Password recovery is locked for 15 minutes.'
+        ),
+        { statusCode: 429 }
+      );
+    }
+    throw Object.assign(
+      new Error(
+        `Unable to verify your Email ID, Mobile Number, or Recovery PIN. ${failure.remaining} attempt${failure.remaining === 1 ? '' : 's'} remaining before temporary lockout.`
+      ),
+      { statusCode: 400 }
+    );
+  }
+
   const minLen = user.role === 'student' ? 6 : 8;
   if (newPassword.length < minLen) {
     throw Object.assign(
@@ -3292,31 +3702,108 @@ export async function completePasswordResetWithCode(params: {
     );
   }
 
-  const requests = Array.isArray(db.passwordResetRequests) ? db.passwordResetRequests : [];
-  const reqIdx = requests.findIndex(
-    (r) => r.uid === user.uid && r.status === 'Code Issued' && Boolean(r.resetCode)
-  );
-  if (reqIdx < 0) {
-    throw Object.assign(
-      new Error('No active reset code found for this account. Please request a reset and ask your Super Admin to issue a code.'),
-      { statusCode: 400 }
-    );
+  clearRecoveryFailures(db, lockoutKeys, user);
+  db.users[userIdx] = {
+    ...user,
+    passwordHash: hashPassword(newPassword),
+    encryptedPassword: encryptCredentialPassword(newPassword),
+  };
+  markUserResetRequestsCompleted(db, user.uid);
+  await persistDb(db);
+
+  if (profile.internshipStatus === 'Pending') {
+    return {
+      ok: true,
+      message:
+        'Password updated via Inbuilt Verification! Note that your account is still awaiting Super Admin approval before you can sign in.',
+    };
   }
 
-  const resetReq = requests[reqIdx];
-  if (resetReq.expiresAt && new Date(resetReq.expiresAt).getTime() < Date.now()) {
-    throw Object.assign(
-      new Error('This reset code has expired. Please ask your Super Admin to issue a new code.'),
-      { statusCode: 400 }
-    );
-  }
+  return {
+    ok: true,
+    message: 'Password updated successfully! You can now sign in with your new password.',
+  };
+}
 
-  if (!timingSafeStringEqual(code, String(resetReq.resetCode || '').toUpperCase())) {
-    throw Object.assign(new Error('Invalid verification code. Please check with your Super Admin.'), {
+export async function completePasswordResetWithCode(params: {
+  identifier?: string;
+  email?: string;
+  resetCode: string;
+  newPassword: string;
+}): Promise<{ ok: boolean; message: string }> {
+  const db = getDb();
+  const parsed = parseRecoveryIdentifier(db, params.identifier || params.email || '');
+  const code = typeof params.resetCode === 'string' ? params.resetCode.trim().toUpperCase() : '';
+  const newPassword = typeof params.newPassword === 'string' ? params.newPassword : '';
+
+  if (!code || code.length < 4) {
+    throw Object.assign(new Error('Please enter the verification code issued by your Super Admin.'), {
+      statusCode: 400,
+    });
+  }
+  if (newPassword.length < 6) {
+    throw Object.assign(new Error('New password must be at least 6 characters long.'), {
       statusCode: 400,
     });
   }
 
+  const user = parsed.user;
+  const userIdx = user ? db.users.findIndex((u) => u.uid === user.uid) : -1;
+  const lockoutKeys = buildRecoveryLockoutKeys({
+    uid: user?.uid,
+    email: parsed.kind === 'email' ? parsed.normalized : user?.email,
+    phoneDigits: parsed.kind === 'phone' ? parsed.normalized : undefined,
+  });
+  assertRecoveryNotLocked(db, lockoutKeys, user);
+
+  const requests = Array.isArray(db.passwordResetRequests) ? db.passwordResetRequests : [];
+  const reqIdx = user
+    ? requests.findIndex(
+        (r) =>
+          r.uid === user.uid &&
+          r.status === 'Code Issued' &&
+          Boolean(r.resetCodeHash || r.resetCode)
+      )
+    : -1;
+
+  const resetReq = reqIdx >= 0 ? requests[reqIdx] : undefined;
+  const notExpired =
+    Boolean(resetReq) &&
+    (!resetReq?.expiresAt || new Date(resetReq.expiresAt).getTime() >= Date.now());
+  const codeMatches =
+    Boolean(resetReq && notExpired) &&
+    (resetReq?.resetCodeHash
+      ? verifyScryptSecret(code, resetReq.resetCodeHash)
+      : Boolean(resetReq?.resetCode) &&
+        timingSafeStringEqual(code, String(resetReq?.resetCode || '').toUpperCase()));
+
+  if (!user || userIdx < 0 || !resetReq || !codeMatches) {
+    const failure = await recordRecoveryFailure(db, lockoutKeys, user);
+    if (failure.locked) {
+      throw Object.assign(
+        new Error(
+          'Too many invalid recovery-code attempts. Password recovery is locked for 15 minutes.'
+        ),
+        { statusCode: 429 }
+      );
+    }
+    throw Object.assign(
+      new Error(
+        `Invalid or expired password reset verification code. ${failure.remaining} attempt${failure.remaining === 1 ? '' : 's'} remaining before temporary lockout.`
+      ),
+      { statusCode: 400 }
+    );
+  }
+
+  const minLen = user.role === 'student' ? 6 : 8;
+  if (newPassword.length < minLen) {
+    throw Object.assign(
+      new Error(`New password must be at least ${minLen} characters long.`),
+      { statusCode: 400 }
+    );
+  }
+
+  clearRecoveryFailures(db, lockoutKeys, user);
   db.users[userIdx] = {
     ...user,
     passwordHash: hashPassword(newPassword),

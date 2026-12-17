@@ -73,6 +73,7 @@ export const ADMIN_NAV_ITEMS: NavItem[] = [
   { id: 'staff', label: 'Faculty & Admins', icon: ShieldCheck, section: 'Governance', minRole: 'super_admin' },
   { id: 'tracking', label: 'Faculty & Student Tracker', icon: Activity, section: 'Governance', minRole: 'super_admin' },
   { id: 'settings', label: 'Settings', icon: Settings, section: 'Governance', minRole: 'super_admin' },
+  { id: 'profile', label: 'My Profile', icon: User, section: 'Account' },
 ];
 
 interface PortalLayoutProps {
@@ -313,9 +314,9 @@ export function PortalLayout({
 
             <button
               type="button"
-              onClick={() => onSelectTab(isSuperAdmin ? 'settings' : isAdmin ? 'dashboard' : 'profile')}
+              onClick={() => onSelectTab('profile')}
               className="cursor-pointer hidden sm:flex items-center gap-2.5 pl-1 pr-1.5 py-1 rounded-full hover:bg-slate-50 transition-colors text-right"
-              title={isSuperAdmin ? 'Open Settings' : isAdmin ? 'Faculty Dashboard' : 'Open Profile'}
+              title="Open Profile"
             >
               <div>
                 <div className="text-xs font-semibold text-slate-900 leading-tight">

@@ -45,9 +45,11 @@ import {
   listPasswordResetRequests,
   listStaffAccounts,
   loginWithCredentials,
+  lookupPasswordResetAccount,
   regenerateUserPassword,
   registerAccount,
   requestPasswordReset,
+  resetPasswordInbuilt,
   saveAnnouncement,
   saveAssignment,
   saveLesson,
@@ -257,10 +259,21 @@ app.post('/api/auth/admin-setup', async (req: Request, res: Response) => {
   }
 });
 
+app.post('/api/auth/forgot-password/lookup', (req: Request, res: Response) => {
+  try {
+    const result = lookupPasswordResetAccount(
+      String(req.body?.identifier || req.body?.email || '')
+    );
+    res.json(result);
+  } catch (err) {
+    sendError(res, err, 'Unable to look up account.');
+  }
+});
+
 app.post('/api/auth/forgot-password', async (req: Request, res: Response) => {
   try {
     const result = await requestPasswordReset({
-      email: String(req.body?.email || ''),
+      identifier: String(req.body?.identifier || req.body?.email || ''),
       note: typeof req.body?.note === 'string' ? req.body.note : undefined,
     });
     res.json(result);
@@ -269,10 +282,24 @@ app.post('/api/auth/forgot-password', async (req: Request, res: Response) => {
   }
 });
 
+app.post('/api/auth/reset-password-inbuilt', async (req: Request, res: Response) => {
+  try {
+    const result = await resetPasswordInbuilt({
+      email: String(req.body?.email || ''),
+      phoneNumber: String(req.body?.phoneNumber || ''),
+      recoveryPin: typeof req.body?.recoveryPin === 'string' ? req.body.recoveryPin : undefined,
+      newPassword: String(req.body?.newPassword || ''),
+    });
+    res.json(result);
+  } catch (err) {
+    sendError(res, err, 'Unable to verify recovery details and update password.');
+  }
+});
+
 app.post('/api/auth/reset-password', async (req: Request, res: Response) => {
   try {
     const result = await completePasswordResetWithCode({
-      email: String(req.body?.email || ''),
+      identifier: String(req.body?.identifier || req.body?.email || ''),
       resetCode: String(req.body?.resetCode || ''),
       newPassword: String(req.body?.newPassword || ''),
     });
@@ -1070,8 +1097,8 @@ app.post(
   requireSuperAdmin,
   async (req: AuthenticatedRequest, res: Response) => {
     try {
-      const resetRequest = await issuePasswordResetCode(req.params.id);
-      res.json({ resetRequest });
+      const result = await issuePasswordResetCode(req.params.id);
+      res.json(result);
     } catch (err) {
       sendError(res, err, 'Unable to issue password reset verification code.');
     }

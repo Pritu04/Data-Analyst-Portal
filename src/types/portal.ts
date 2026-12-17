@@ -37,6 +37,7 @@ export interface UserProfile {
   programId: string;
   assignedFacultyUid?: string;
   assignedFacultyName?: string;
+  hasRecoveryPin?: boolean;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -74,7 +75,6 @@ export interface PasswordResetRequest {
   fullName: string;
   role: UserRole;
   status: 'Requested' | 'Code Issued' | 'Completed' | 'Dismissed' | 'Pending';
-  resetCode?: string;
   expiresAt?: string;
   resetCodeExpiresAt?: string;
   resolvedAt?: string;

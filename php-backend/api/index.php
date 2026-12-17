@@ -88,6 +88,84 @@ function normalize_email(string $raw): string
     return substr(strtolower(trim($raw)), 0, 160);
 }
 
+function extract_phone_digits(mixed $raw): string
+{
+    if (!is_string($raw)) {
+        return '';
+    }
+    $trimmed = trim($raw);
+    if ($trimmed === '' || strtolower($trimmed) === 'not provided') {
+        return '';
+    }
+    return (string)preg_replace('/\D/', '', $trimmed);
+}
+
+function normalize_phone_number_input(mixed $raw, bool $allowEmpty = true): string
+{
+    if (!is_string($raw)) {
+        if ($allowEmpty) {
+            return 'Not provided';
+        }
+        send_error(400, 'Please enter a valid mobile number (7 to 15 digits).');
+    }
+    $trimmed = substr((string)preg_replace('/\s+/', ' ', trim($raw)), 0, 30);
+    if ($trimmed === '' || strtolower($trimmed) === 'not provided') {
+        if ($allowEmpty) {
+            return 'Not provided';
+        }
+        send_error(400, 'Please enter a valid mobile number (7 to 15 digits).');
+    }
+    if (!preg_match('/^[+\d\s().-]+$/', $trimmed)) {
+        send_error(400, 'Mobile number can only contain digits, +, spaces, dashes, or parentheses.');
+    }
+    $digits = extract_phone_digits($trimmed);
+    if (strlen($digits) < 7 || strlen($digits) > 15) {
+        send_error(400, 'Please enter a valid mobile number (7 to 15 digits).');
+    }
+    return $trimmed;
+}
+
+function assert_unique_phone_number(array $state, string $phoneNumber, ?string $excludeUid = null): void
+{
+    $digits = extract_phone_digits($phoneNumber);
+    if ($digits === '') {
+        return;
+    }
+    foreach ($state['profiles'] as $p) {
+        if (($p['uid'] ?? '') !== $excludeUid && extract_phone_digits($p['phoneNumber'] ?? '') === $digits) {
+            send_error(409, 'This mobile number is already registered to another account.');
+        }
+    }
+}
+
+function to_self_profile(?array $user, array $profile): array
+{
+    unset($profile['hasRecoveryPin']);
+    $profile['hasRecoveryPin'] = !empty($user['recoveryPinHash']);
+    return $profile;
+}
+
+function normalize_optional_recovery_pin_hash(mixed $raw): ?string
+{
+    if (!is_string($raw)) {
+        return null;
+    }
+    $trimmed = trim($raw);
+    if ($trimmed === '') {
+        return null;
+    }
+    if (!preg_match('/^\d{4,8}$/', $trimmed)) {
+        send_error(400, 'Recovery PIN must be 4 to 8 digits.');
+    }
+    return password_hash($trimmed, PASSWORD_DEFAULT);
+}
+
+function sanitize_reset_request(array $req): array
+{
+    unset($req['resetCodeHash'], $req['resetCode']);
+    return $req;
+}
+
 function normalize_bounded_string(mixed $raw, int $minLen, int $maxLen, string $fallback): string
 {
     if (!is_string($raw)) {
@@ -323,6 +401,182 @@ function generate_reset_code(): string
 function timing_safe_string_equal(string $a, string $b): bool
 {
     return hash_equals(hash('sha256', $a, true), hash('sha256', $b, true));
+}
+
+const MAX_RECOVERY_ATTEMPTS = 5;
+const RECOVERY_LOCKOUT_MS = 15 * 60 * 1000;
+
+function ensure_lockouts_map(array &$state): array
+{
+    if (!isset($state['recoveryLockouts']) || !is_array($state['recoveryLockouts'])) {
+        $state['recoveryLockouts'] = [];
+    }
+    return $state['recoveryLockouts'];
+}
+
+function build_recovery_lockout_keys(?string $uid, ?string $email, ?string $phoneDigits): array
+{
+    $keys = [];
+    if ($uid) {
+        $keys[] = "uid:{$uid}";
+    }
+    if ($email) {
+        $keys[] = "email:{$email}";
+    }
+    if ($phoneDigits) {
+        $keys[] = "phone:{$phoneDigits}";
+    }
+    return $keys;
+}
+
+function assert_recovery_not_locked(array $state, array $keys, ?array $user = null): void
+{
+    $now = (int)round(microtime(true) * 1000);
+    $lockouts = is_array($state['recoveryLockouts'] ?? null) ? $state['recoveryLockouts'] : [];
+    $activeUntilMs = 0;
+
+    if (!empty($user['recoveryLockedUntil'])) {
+        $ts = strtotime((string)$user['recoveryLockedUntil']);
+        $ms = $ts !== false ? $ts * 1000 : 0;
+        if ($ms > $now) {
+            $activeUntilMs = max($activeUntilMs, $ms);
+        }
+    }
+
+    foreach ($keys as $key) {
+        $entry = $lockouts[$key] ?? null;
+        if (is_array($entry) && !empty($entry['lockedUntil'])) {
+            $ts = strtotime((string)$entry['lockedUntil']);
+            $ms = $ts !== false ? $ts * 1000 : 0;
+            if ($ms > $now) {
+                $activeUntilMs = max($activeUntilMs, $ms);
+            }
+        }
+    }
+
+    if ($activeUntilMs > $now) {
+        $mins = max(1, (int)ceil(($activeUntilMs - $now) / 60000));
+        $plural = $mins === 1 ? '' : 's';
+        send_error(
+            429,
+            "Too many invalid verification attempts. Password recovery is locked for {$mins} minute{$plural}. Please try again later or ask a Super Admin to reset your password."
+        );
+    }
+}
+
+function record_recovery_failure(array &$state, array $keys, ?int $userIdx = null): array
+{
+    $now = (int)round(microtime(true) * 1000);
+    ensure_lockouts_map($state);
+    $maxAttempts = 0;
+
+    if ($userIdx !== null && isset($state['users'][$userIdx])) {
+        $u = $state['users'][$userIdx];
+        $prevLockedTs = !empty($u['recoveryLockedUntil']) ? strtotime((string)$u['recoveryLockedUntil']) : false;
+        $prevLockedMs = $prevLockedTs !== false ? $prevLockedTs * 1000 : 0;
+        $baseAttempts = ($prevLockedMs > 0 && $prevLockedMs <= $now) ? 0 : (int)($u['recoveryFailedAttempts'] ?? 0);
+        $nextAttempts = $baseAttempts + 1;
+        $state['users'][$userIdx]['recoveryFailedAttempts'] = $nextAttempts;
+        if ($nextAttempts >= MAX_RECOVERY_ATTEMPTS) {
+            $state['users'][$userIdx]['recoveryLockedUntil'] = gmdate('Y-m-d\TH:i:s.000\Z', (int)round(($now + RECOVERY_LOCKOUT_MS) / 1000));
+        } else {
+            unset($state['users'][$userIdx]['recoveryLockedUntil']);
+        }
+        $maxAttempts = max($maxAttempts, $nextAttempts);
+    }
+
+    foreach ($keys as $key) {
+        $existing = $state['recoveryLockouts'][$key] ?? null;
+        $prevLockedTs = (is_array($existing) && !empty($existing['lockedUntil'])) ? strtotime((string)$existing['lockedUntil']) : false;
+        $prevLockedMs = $prevLockedTs !== false ? $prevLockedTs * 1000 : 0;
+        $baseAttempts = ($prevLockedMs > 0 && $prevLockedMs <= $now) ? 0 : (int)($existing['failedAttempts'] ?? 0);
+        $nextAttempts = $baseAttempts + 1;
+        if ($nextAttempts >= MAX_RECOVERY_ATTEMPTS) {
+            $state['recoveryLockouts'][$key] = [
+                'failedAttempts' => $nextAttempts,
+                'lockedUntil' => gmdate('Y-m-d\TH:i:s.000\Z', (int)round(($now + RECOVERY_LOCKOUT_MS) / 1000)),
+            ];
+        } else {
+            $state['recoveryLockouts'][$key] = ['failedAttempts' => $nextAttempts];
+        }
+        $maxAttempts = max($maxAttempts, $nextAttempts);
+    }
+
+    write_db_atomic($state);
+    return [
+        'locked' => $maxAttempts >= MAX_RECOVERY_ATTEMPTS,
+        'remaining' => max(0, MAX_RECOVERY_ATTEMPTS - $maxAttempts),
+    ];
+}
+
+function clear_recovery_failures(array &$state, array $keys, ?int $userIdx = null): void
+{
+    ensure_lockouts_map($state);
+    foreach ($keys as $key) {
+        unset($state['recoveryLockouts'][$key]);
+    }
+    if ($userIdx !== null && isset($state['users'][$userIdx])) {
+        $state['users'][$userIdx]['recoveryFailedAttempts'] = 0;
+        unset($state['users'][$userIdx]['recoveryLockedUntil']);
+        $uid = (string)($state['users'][$userIdx]['uid'] ?? '');
+        $email = (string)($state['users'][$userIdx]['email'] ?? '');
+        if ($uid !== '') {
+            unset($state['recoveryLockouts']["uid:{$uid}"]);
+        }
+        if ($email !== '') {
+            unset($state['recoveryLockouts']["email:{$email}"]);
+        }
+    }
+}
+
+function parse_recovery_identifier(array $state, string $rawIdentifier): array
+{
+    $trimmed = trim($rawIdentifier);
+    if ($trimmed === '') {
+        send_error(400, 'Please enter your registered Email ID or Mobile Number.');
+    }
+
+    if (str_contains($trimmed, '@')) {
+        $email = normalize_email($trimmed);
+        if (!preg_match('/^[^\s@]+@[^\s@]+\.[^\s@]+$/', $email)) {
+            send_error(400, 'Please enter a valid Email ID.');
+        }
+        $userIdx = null;
+        $user = null;
+        foreach ($state['users'] as $idx => $u) {
+            if (($u['email'] ?? '') === $email) {
+                $userIdx = $idx;
+                $user = $u;
+                break;
+            }
+        }
+        $profile = $user ? find_profile_by_uid($state, (string)$user['uid']) : null;
+        return ['kind' => 'email', 'normalized' => $email, 'userIdx' => $userIdx, 'user' => $user, 'profile' => $profile];
+    }
+
+    $digits = extract_phone_digits($trimmed);
+    if (strlen($digits) < 7 || strlen($digits) > 15 || !preg_match('/^[+\d\s().-]+$/', $trimmed)) {
+        send_error(400, 'Please enter a valid registered Email ID or Mobile Number (7 to 15 digits).');
+    }
+    $profile = null;
+    foreach ($state['profiles'] as $p) {
+        if (extract_phone_digits($p['phoneNumber'] ?? '') === $digits) {
+            $profile = $p;
+            break;
+        }
+    }
+    $userIdx = null;
+    $user = null;
+    if ($profile) {
+        foreach ($state['users'] as $idx => $u) {
+            if (($u['uid'] ?? '') === ($profile['uid'] ?? '')) {
+                $userIdx = $idx;
+                $user = $u;
+                break;
+            }
+        }
+    }
+    return ['kind' => 'phone', 'normalized' => $digits, 'userIdx' => $userIdx, 'user' => $user, 'profile' => $profile];
 }
 
 function sanitize_email_header_value(string $raw): string
@@ -703,6 +957,7 @@ function empty_db_state(): array
         'certificates' => [],
         'leaderboard' => [],
         'passwordResetRequests' => [],
+        'recoveryLockouts' => [],
         'meta' => [
             'version' => CURRENT_SEED_VERSION,
             'curriculumSeeded' => false,
@@ -1094,9 +1349,16 @@ function build_bootstrap_data(array $state, string $uid, bool $isAdmin): array
         ? array_values($state['certificates'])
         : array_values(array_filter($state['certificates'], fn($c) => ($c['studentUid'] ?? '') === $uid));
 
-    $students = $isAdmin
-        ? array_values(array_filter($state['profiles'], fn($p) => ($p['role'] ?? '') === 'student'))
-        : [];
+    $students = [];
+    if ($isAdmin) {
+        foreach ($state['profiles'] as $p) {
+            if (($p['role'] ?? '') === 'student') {
+                $cleanStudent = $p;
+                unset($cleanStudent['hasRecoveryPin']);
+                $students[] = $cleanStudent;
+            }
+        }
+    }
 
     $staffProfiles = [];
     if ($isAdmin) {
@@ -1115,9 +1377,20 @@ function build_bootstrap_data(array $state, string $uid, bool $isAdmin): array
         usort($staffProfiles, fn($a, $b) => strcmp((string)$a['fullName'], (string)$b['fullName']));
     }
 
-    $leaderboard = $isAdmin
+    $rawLeaderboard = $isAdmin
         ? array_values($state['leaderboard'])
         : array_values(array_filter($state['leaderboard'], fn($e) => ($e['isActive'] ?? true) !== false));
+    $leaderboard = array_map(fn($e) => [
+        'id' => $e['id'] ?? ($e['studentUid'] ?? ''),
+        'studentUid' => $e['studentUid'] ?? '',
+        'displayName' => $e['displayName'] ?? 'Intern Candidate',
+        'completedLessons' => (int)($e['completedLessons'] ?? 0),
+        'evaluatedAssignments' => (int)($e['evaluatedAssignments'] ?? 0),
+        'totalAssignmentMarks' => (int)($e['totalAssignmentMarks'] ?? 0),
+        'avgAssignmentScore' => (int)($e['avgAssignmentScore'] ?? 0),
+        'isActive' => $e['isActive'] ?? true,
+        'updatedAt' => $e['updatedAt'] ?? now_iso(),
+    ], $rawLeaderboard);
 
     usort($leaderboard, function ($a, $b) {
         $scoreDiff = compute_leaderboard_score($b) <=> compute_leaderboard_score($a);
@@ -1333,6 +1606,10 @@ if ($method === 'POST' && $uriPath === '/api/auth/register') {
             }
         }
 
+        $phoneNumber = normalize_phone_number_input($body['phoneNumber'] ?? null, true);
+        assert_unique_phone_number($state, $phoneNumber);
+        $recoveryPinHash = normalize_optional_recovery_pin_hash($body['recoveryPin'] ?? null);
+
         $activeSuperAdmins = [];
         foreach ($state['users'] as $u) {
             if (($u['role'] ?? '') !== 'super_admin') {
@@ -1402,12 +1679,15 @@ if ($method === 'POST' && $uriPath === '/api/auth/register') {
             'encryptedPassword' => encrypt_credential_password($password),
             'createdAt' => $now,
         ];
+        if ($recoveryPinHash !== null) {
+            $user['recoveryPinHash'] = $recoveryPinHash;
+        }
         $profile = [
             'id' => $uid,
             'uid' => $uid,
             'fullName' => normalize_bounded_string($body['fullName'] ?? '', 2, 120, $defaultName),
             'email' => $email,
-            'phoneNumber' => normalize_bounded_string($body['phoneNumber'] ?? '', 5, 30, 'Not provided'),
+            'phoneNumber' => $phoneNumber,
             'collegeName' => normalize_bounded_string(
                 $body['collegeName'] ?? '',
                 2,
@@ -1438,7 +1718,7 @@ if ($method === 'POST' && $uriPath === '/api/auth/register') {
                 'pendingApproval' => false,
                 'token' => sign_session_token($user),
                 'user' => ['uid' => $user['uid'], 'email' => $user['email'], 'role' => $user['role']],
-                'profile' => $profile,
+                'profile' => to_self_profile($user, $profile),
                 'message' => $authorizedByExistingSuperAdmin
                     ? 'Super Admin account authorized and activated.'
                     : 'Primary Super Admin account created and activated.',
@@ -1492,6 +1772,10 @@ if ($method === 'POST' && $uriPath === '/api/auth/admin-setup') {
             }
         }
 
+        $phoneNumber = normalize_phone_number_input($body['phoneNumber'] ?? null, true);
+        assert_unique_phone_number($state, $phoneNumber);
+        $recoveryPinHash = normalize_optional_recovery_pin_hash($body['recoveryPin'] ?? null);
+
         $uid = make_safe_id('superadmin');
         $now = now_iso();
         $user = [
@@ -1502,12 +1786,15 @@ if ($method === 'POST' && $uriPath === '/api/auth/admin-setup') {
             'encryptedPassword' => encrypt_credential_password($password),
             'createdAt' => $now,
         ];
+        if ($recoveryPinHash !== null) {
+            $user['recoveryPinHash'] = $recoveryPinHash;
+        }
         $profile = [
             'id' => $uid,
             'uid' => $uid,
             'fullName' => normalize_bounded_string($body['fullName'] ?? '', 2, 120, 'Super Administrator'),
             'email' => $email,
-            'phoneNumber' => 'Not provided',
+            'phoneNumber' => $phoneNumber,
             'collegeName' => 'DataCraft Analytics Academy',
             'degree' => 'Super Administrator',
             'graduationYear' => 2026,
@@ -1525,7 +1812,7 @@ if ($method === 'POST' && $uriPath === '/api/auth/admin-setup') {
         return [
             'token' => sign_session_token($user),
             'user' => ['uid' => $user['uid'], 'email' => $user['email'], 'role' => $user['role']],
-            'profile' => $profile,
+            'profile' => to_self_profile($user, $profile),
         ];
     }, true);
     send_json(201, $result);
@@ -1607,7 +1894,7 @@ if ($method === 'POST' && $uriPath === '/api/auth/login') {
             return [
                 'token' => sign_session_token($user),
                 'user' => ['uid' => $user['uid'], 'email' => $user['email'], 'role' => $user['role']],
-                'profile' => $profile,
+                'profile' => to_self_profile($user, $profile),
             ];
         }
 
@@ -1666,33 +1953,37 @@ if ($method === 'POST' && $uriPath === '/api/auth/login') {
         return [
             'token' => sign_session_token($user),
             'user' => ['uid' => $user['uid'], 'email' => $user['email'], 'role' => $user['role']],
-            'profile' => $profile,
+            'profile' => to_self_profile($user, $profile),
         ];
     }, true);
+    send_json(200, $result);
+}
+
+if ($method === 'POST' && $uriPath === '/api/auth/forgot-password/lookup') {
+    $body = read_json_body();
+    $result = with_db(function (array $state) use ($body) {
+        $parsed = parse_recovery_identifier($state, (string)($body['identifier'] ?? ($body['email'] ?? '')));
+        return [
+            'ok' => true,
+            'identifierType' => $parsed['kind'],
+            'message' => 'Account lookup ready. Reset immediately using Inbuilt (Email & Mobile) verification or request a one-time code from the Super Admin Console.',
+        ];
+    }, false);
     send_json(200, $result);
 }
 
 if ($method === 'POST' && $uriPath === '/api/auth/forgot-password') {
     $body = read_json_body();
     $Outcome = with_db(function (array &$state, bool &$changed) use ($body) {
-        $email = normalize_email((string)($body['email'] ?? ''));
-        if (!preg_match('/^[^\s@]+@[^\s@]+\.[^\s@]+$/', $email)) {
-            send_error(400, 'Please enter a valid email address.');
-        }
-        $genericMessage = 'If an account exists for that email, your reset request has been processed. Super Admins receive a 6-character verification code directly on their registered email; Students and Faculty receive their reset code or new password from the Super Admin.';
+        $parsed = parse_recovery_identifier($state, (string)($body['identifier'] ?? ($body['email'] ?? '')));
+        $genericMessage = 'If an account matches those details, a one-time reset request has been logged for the Super Admin Console. You can also reset immediately via Inbuilt (Email & Mobile) verification.';
 
-        $user = null;
-        foreach ($state['users'] as $u) {
-            if (($u['email'] ?? '') === $email) {
-                $user = $u;
-                break;
-            }
-        }
+        $user = $parsed['user'];
         if (!$user) {
             return ['response' => ['ok' => true, 'message' => $genericMessage], 'emailTask' => null];
         }
 
-        $profile = find_profile_by_uid($state, (string)$user['uid']);
+        $profile = $parsed['profile'] ?: find_profile_by_uid($state, (string)$user['uid']);
         if (!isset($state['passwordResetRequests']) || !is_array($state['passwordResetRequests'])) {
             $state['passwordResetRequests'] = [];
         }
@@ -1709,6 +2000,7 @@ if ($method === 'POST' && $uriPath === '/api/auth/forgot-password') {
 
         $isSuperAdmin = ($user['role'] ?? '') === 'super_admin';
         $generatedCode = $isSuperAdmin ? generate_reset_code() : null;
+        $resetCodeHash = $generatedCode !== null ? password_hash($generatedCode, PASSWORD_DEFAULT) : null;
         $expiresAt = $isSuperAdmin ? gmdate('Y-m-d\TH:i:s.000\Z', time() + 30 * 60) : null;
         $fallbackName = $isSuperAdmin ? 'Super Administrator' : 'Portal User';
 
@@ -1718,9 +2010,10 @@ if ($method === 'POST' && $uriPath === '/api/auth/forgot-password') {
                 $state['passwordResetRequests'][$existingIdx]['note'] = $cleanNote;
             }
             $state['passwordResetRequests'][$existingIdx]['requestedAt'] = $now;
-            if ($isSuperAdmin && $generatedCode !== null) {
+            if ($isSuperAdmin && $resetCodeHash !== null) {
                 $state['passwordResetRequests'][$existingIdx]['status'] = 'Code Issued';
-                $state['passwordResetRequests'][$existingIdx]['resetCode'] = $generatedCode;
+                $state['passwordResetRequests'][$existingIdx]['resetCodeHash'] = $resetCodeHash;
+                unset($state['passwordResetRequests'][$existingIdx]['resetCode']);
                 $state['passwordResetRequests'][$existingIdx]['expiresAt'] = $expiresAt;
             }
         } else {
@@ -1733,8 +2026,8 @@ if ($method === 'POST' && $uriPath === '/api/auth/forgot-password') {
                 'status' => $isSuperAdmin ? 'Code Issued' : 'Requested',
                 'requestedAt' => $now,
             ];
-            if ($isSuperAdmin && $generatedCode !== null) {
-                $newReq['resetCode'] = $generatedCode;
+            if ($isSuperAdmin && $resetCodeHash !== null) {
+                $newReq['resetCodeHash'] = $resetCodeHash;
                 $newReq['expiresAt'] = $expiresAt;
             }
             if ($cleanNote !== '') {
@@ -1764,71 +2057,159 @@ if ($method === 'POST' && $uriPath === '/api/auth/forgot-password') {
             $task['resetCode'],
             $task['roleLabel']
         );
-        if (empty($dispatch['sent'])) {
-            $hint = !empty($dispatch['smtpConfigured'])
-                ? 'Unable to send verification email via SMTP. Please check your SMTP settings in api/config.php.'
-                : 'Unable to send verification email from the server. Please configure SMTP_HOST, SMTP_USER, and SMTP_PASS (e.g. smtp.hostinger.com) in api/config.php.';
-            send_error(502, $hint);
+        if (empty($dispatch['sent']) && !empty($dispatch['smtpConfigured'])) {
+            send_error(502, 'Unable to send verification email. Please check your SMTP settings in api/config.php.');
         }
     }
 
     send_json(200, $Outcome['response']);
 }
 
-if ($method === 'POST' && $uriPath === '/api/auth/reset-password') {
+if ($method === 'POST' && $uriPath === '/api/auth/reset-password-inbuilt') {
     $body = read_json_body();
     $result = with_db(function (array &$state, bool &$changed) use ($body) {
         $email = normalize_email((string)($body['email'] ?? ''));
-        $code = is_string($body['resetCode'] ?? null) ? strtoupper(trim($body['resetCode'])) : '';
-        $newPassword = is_string($body['newPassword'] ?? null) ? $body['newPassword'] : '';
-
         if (!preg_match('/^[^\s@]+@[^\s@]+\.[^\s@]+$/', $email)) {
-            send_error(400, 'Please enter a valid email address.');
-        }
-        if (strlen($code) < 4) {
-            send_error(400, 'Please enter the verification code issued by your Super Admin.');
+            send_error(400, 'Please enter a valid registered Email ID.');
         }
 
-        $uIdx = -1;
+        $normalizedPhone = normalize_phone_number_input($body['phoneNumber'] ?? null, false);
+        $phoneDigits = extract_phone_digits($normalizedPhone);
+        $newPassword = is_string($body['newPassword'] ?? null) ? $body['newPassword'] : '';
+        if (strlen($newPassword) < 6) {
+            send_error(400, 'New password must be at least 6 characters long.');
+        }
+
+        $uIdx = null;
+        $user = null;
         foreach ($state['users'] as $idx => $u) {
             if (($u['email'] ?? '') === $email) {
                 $uIdx = $idx;
+                $user = $u;
                 break;
             }
         }
-        if ($uIdx < 0) {
-            send_error(400, 'Invalid or expired password reset verification code.');
+        $profile = $user ? find_profile_by_uid($state, (string)$user['uid']) : null;
+
+        $lockoutKeys = build_recovery_lockout_keys(
+            $user['uid'] ?? null,
+            $email,
+            $phoneDigits
+        );
+        assert_recovery_not_locked($state, $lockoutKeys, $user);
+
+        if ($profile && ($profile['internshipStatus'] ?? '') === 'Suspended') {
+            send_error(403, 'This account has been suspended. Contact a Super Admin for assistance.');
         }
-        $user = $state['users'][$uIdx];
+
+        $storedDigits = $profile ? extract_phone_digits($profile['phoneNumber'] ?? '') : '';
+        $phoneMatches = $user && $profile && strlen($storedDigits) >= 7 && timing_safe_string_equal($phoneDigits, $storedDigits);
+
+        $providedPin = is_string($body['recoveryPin'] ?? null) ? trim($body['recoveryPin']) : '';
+        $pinMatches = true;
+        if (!empty($user['recoveryPinHash'])) {
+            $pinMatches = preg_match('/^\d{4,8}$/', $providedPin) === 1
+                && password_verify($providedPin, (string)$user['recoveryPinHash']);
+        } elseif ($providedPin !== '') {
+            $pinMatches = false;
+        }
+
+        if (!$user || $uIdx === null || !$profile || !$phoneMatches || !$pinMatches) {
+            $failure = record_recovery_failure($state, $lockoutKeys, $uIdx);
+            if (!empty($failure['locked'])) {
+                send_error(429, 'Too many invalid verification attempts. Password recovery is locked for 15 minutes.');
+            }
+            $rem = (int)($failure['remaining'] ?? 0);
+            $plural = $rem === 1 ? '' : 's';
+            send_error(400, "Unable to verify your Email ID, Mobile Number, or Recovery PIN. {$rem} attempt{$plural} remaining before temporary lockout.");
+        }
+
         $minLen = ($user['role'] ?? '') === 'student' ? 6 : 8;
         if (strlen($newPassword) < $minLen) {
             send_error(400, "New password must be at least {$minLen} characters long.");
         }
 
+        clear_recovery_failures($state, $lockoutKeys, $uIdx);
+        $state['users'][$uIdx]['passwordHash'] = password_hash($newPassword, PASSWORD_DEFAULT);
+        $state['users'][$uIdx]['encryptedPassword'] = encrypt_credential_password($newPassword);
+        mark_user_reset_requests_completed($state, (string)$user['uid']);
+        $changed = true;
+
+        if (($profile['internshipStatus'] ?? '') === 'Pending') {
+            return [
+                'ok' => true,
+                'message' => 'Password updated via Inbuilt Verification! Note that your account is still awaiting Super Admin approval before you can sign in.',
+            ];
+        }
+        return [
+            'ok' => true,
+            'message' => 'Password updated successfully! You can now sign in with your new password.',
+        ];
+    }, true);
+    send_json(200, $result);
+}
+
+if ($method === 'POST' && $uriPath === '/api/auth/reset-password') {
+    $body = read_json_body();
+    $result = with_db(function (array &$state, bool &$changed) use ($body) {
+        $parsed = parse_recovery_identifier($state, (string)($body['identifier'] ?? ($body['email'] ?? '')));
+        $code = is_string($body['resetCode'] ?? null) ? strtoupper(trim($body['resetCode'])) : '';
+        $newPassword = is_string($body['newPassword'] ?? null) ? $body['newPassword'] : '';
+
+        if (strlen($code) < 4) {
+            send_error(400, 'Please enter the verification code issued by your Super Admin.');
+        }
+        if (strlen($newPassword) < 6) {
+            send_error(400, 'New password must be at least 6 characters long.');
+        }
+
+        $user = $parsed['user'];
+        $uIdx = $parsed['userIdx'];
+        $lockoutKeys = build_recovery_lockout_keys(
+            $user['uid'] ?? null,
+            $parsed['kind'] === 'email' ? $parsed['normalized'] : ($user['email'] ?? null),
+            $parsed['kind'] === 'phone' ? $parsed['normalized'] : null
+        );
+        assert_recovery_not_locked($state, $lockoutKeys, $user);
+
         $requests = is_array($state['passwordResetRequests'] ?? null) ? $state['passwordResetRequests'] : [];
         $reqIdx = -1;
-        foreach ($requests as $idx => $r) {
-            if (($r['uid'] ?? '') === $user['uid'] && ($r['status'] ?? '') === 'Code Issued' && !empty($r['resetCode'])) {
-                $reqIdx = $idx;
-                break;
-            }
-        }
-        if ($reqIdx < 0) {
-            send_error(400, 'No active reset code found for this account. Please request a reset and ask your Super Admin to issue a code.');
-        }
-
-        $resetReq = $requests[$reqIdx];
-        if (!empty($resetReq['expiresAt'])) {
-            $expTs = strtotime((string)$resetReq['expiresAt']);
-            if ($expTs !== false && $expTs < time()) {
-                send_error(400, 'This reset code has expired. Please ask your Super Admin to issue a new code.');
+        if ($user) {
+            foreach ($requests as $idx => $r) {
+                if (($r['uid'] ?? '') === $user['uid'] && ($r['status'] ?? '') === 'Code Issued' && (!empty($r['resetCodeHash']) || !empty($r['resetCode']))) {
+                    $reqIdx = $idx;
+                    break;
+                }
             }
         }
 
-        if (!timing_safe_string_equal($code, strtoupper((string)($resetReq['resetCode'] ?? '')))) {
-            send_error(400, 'Invalid verification code. Please check with your Super Admin.');
+        $resetReq = $reqIdx >= 0 ? $requests[$reqIdx] : null;
+        $notExpired = $resetReq !== null && (empty($resetReq['expiresAt']) || (strtotime((string)$resetReq['expiresAt']) ?: 0) >= time());
+        $codeMatches = false;
+        if ($resetReq !== null && $notExpired) {
+            if (!empty($resetReq['resetCodeHash'])) {
+                $codeMatches = password_verify($code, (string)$resetReq['resetCodeHash']);
+            } elseif (!empty($resetReq['resetCode'])) {
+                $codeMatches = timing_safe_string_equal($code, strtoupper((string)$resetReq['resetCode']));
+            }
         }
 
+        if (!$user || $uIdx === null || $resetReq === null || !$codeMatches) {
+            $failure = record_recovery_failure($state, $lockoutKeys, $uIdx);
+            if (!empty($failure['locked'])) {
+                send_error(429, 'Too many invalid recovery-code attempts. Password recovery is locked for 15 minutes.');
+            }
+            $rem = (int)($failure['remaining'] ?? 0);
+            $plural = $rem === 1 ? '' : 's';
+            send_error(400, "Invalid or expired password reset verification code. {$rem} attempt{$plural} remaining before temporary lockout.");
+        }
+
+        $minLen = ($user['role'] ?? '') === 'student' ? 6 : 8;
+        if (strlen($newPassword) < $minLen) {
+            send_error(400, "New password must be at least {$minLen} characters long.");
+        }
+
+        clear_recovery_failures($state, $lockoutKeys, $uIdx);
         $state['users'][$uIdx]['passwordHash'] = password_hash($newPassword, PASSWORD_DEFAULT);
         $state['users'][$uIdx]['encryptedPassword'] = encrypt_credential_password($newPassword);
         mark_user_reset_requests_completed($state, (string)$user['uid']);
@@ -1856,9 +2237,16 @@ if ($method === 'GET' && $uriPath === '/api/auth/me') {
         if (!$profile) {
             send_error(404, 'Profile not found');
         }
+        $user = null;
+        foreach ($state['users'] as $u) {
+            if (($u['uid'] ?? '') === $auth['uid']) {
+                $user = $u;
+                break;
+            }
+        }
         return [
             'user' => ['uid' => $auth['uid'], 'email' => $auth['email'], 'role' => $auth['role']],
-            'profile' => $profile,
+            'profile' => to_self_profile($user, $profile),
         ];
     }, false);
     send_json(200, $result);
@@ -1941,6 +2329,13 @@ if ($method === 'PUT' && $uriPath === '/api/profile') {
     $body = read_json_body();
     $profile = with_db(function (array &$state, bool &$changed) use ($body) {
         $auth = require_auth_user($state, $changed);
+        $uIdx = -1;
+        foreach ($state['users'] as $i => $u) {
+            if (($u['uid'] ?? '') === $auth['uid']) {
+                $uIdx = $i;
+                break;
+            }
+        }
         $idx = -1;
         foreach ($state['profiles'] as $i => $p) {
             if (($p['uid'] ?? '') === $auth['uid']) {
@@ -1948,19 +2343,47 @@ if ($method === 'PUT' && $uriPath === '/api/profile') {
                 break;
             }
         }
-        if ($idx < 0) {
+        if ($idx < 0 || $uIdx < 0) {
             send_error(404, 'Profile not found.');
         }
 
-        $rawYear = is_numeric($body['graduationYear'] ?? null) ? (int)round((float)$body['graduationYear']) : 2026;
-        $graduationYear = ($rawYear >= 2000 && $rawYear <= 2040) ? $rawYear : 2026;
-        $cleanName = normalize_bounded_string($body['fullName'] ?? '', 2, 120, 'Intern Candidate');
+        $existing = $state['profiles'][$idx];
+        $user = $state['users'][$uIdx];
 
-        $state['profiles'][$idx] = array_merge($state['profiles'][$idx], [
+        $nextPhone = $existing['phoneNumber'] ?? 'Not provided';
+        if (array_key_exists('phoneNumber', $body)) {
+            $nextPhone = normalize_phone_number_input($body['phoneNumber'], true);
+            assert_unique_phone_number($state, $nextPhone, $auth['uid']);
+        }
+
+        if (!empty($body['clearRecoveryPin'])) {
+            unset($user['recoveryPinHash']);
+        } elseif (is_string($body['recoveryPin'] ?? null) && trim($body['recoveryPin']) !== '') {
+            $cleanPin = trim($body['recoveryPin']);
+            if (!preg_match('/^\d{4,8}$/', $cleanPin)) {
+                send_error(400, 'Recovery PIN must be 4 to 8 digits.');
+            }
+            $user['recoveryPinHash'] = password_hash($cleanPin, PASSWORD_DEFAULT);
+        }
+
+        $rawYear = array_key_exists('graduationYear', $body) && is_numeric($body['graduationYear'])
+            ? (int)round((float)$body['graduationYear'])
+            : (int)($existing['graduationYear'] ?? 2026);
+        $graduationYear = ($rawYear >= 2000 && $rawYear <= 2040) ? $rawYear : (int)($existing['graduationYear'] ?? 2026);
+        $cleanName = array_key_exists('fullName', $body)
+            ? normalize_bounded_string($body['fullName'], 2, 120, (string)($existing['fullName'] ?? 'Intern Candidate'))
+            : (string)($existing['fullName'] ?? 'Intern Candidate');
+
+        $state['users'][$uIdx] = $user;
+        $state['profiles'][$idx] = array_merge($existing, [
             'fullName' => $cleanName,
-            'phoneNumber' => normalize_bounded_string($body['phoneNumber'] ?? '', 5, 30, 'Not provided'),
-            'collegeName' => normalize_bounded_string($body['collegeName'] ?? '', 2, 160, 'Partner University'),
-            'degree' => normalize_bounded_string($body['degree'] ?? '', 2, 120, 'B.Tech / B.Sc'),
+            'phoneNumber' => $nextPhone,
+            'collegeName' => array_key_exists('collegeName', $body)
+                ? normalize_bounded_string($body['collegeName'], 2, 160, (string)($existing['collegeName'] ?? 'Partner University'))
+                : ($existing['collegeName'] ?? 'Partner University'),
+            'degree' => array_key_exists('degree', $body)
+                ? normalize_bounded_string($body['degree'], 2, 120, (string)($existing['degree'] ?? 'B.Tech / B.Sc'))
+                : ($existing['degree'] ?? 'B.Tech / B.Sc'),
             'graduationYear' => $graduationYear,
             'updatedAt' => now_iso(),
         ]);
@@ -1974,7 +2397,7 @@ if ($method === 'PUT' && $uriPath === '/api/profile') {
         }
 
         $changed = true;
-        return $state['profiles'][$idx];
+        return to_self_profile($state['users'][$uIdx], $state['profiles'][$idx]);
     }, true);
     send_json(200, ['profile' => $profile]);
 }
@@ -3206,7 +3629,7 @@ function mark_user_reset_requests_completed(array &$state, string $targetUid): v
     foreach ($state['passwordResetRequests'] as $idx => $req) {
         if (($req['uid'] ?? '') === $targetUid && ($req['status'] ?? '') !== 'Completed') {
             $state['passwordResetRequests'][$idx]['status'] = 'Completed';
-            unset($state['passwordResetRequests'][$idx]['resetCode'], $state['passwordResetRequests'][$idx]['expiresAt']);
+            unset($state['passwordResetRequests'][$idx]['resetCodeHash'], $state['passwordResetRequests'][$idx]['resetCode'], $state['passwordResetRequests'][$idx]['expiresAt']);
             $state['passwordResetRequests'][$idx]['resolvedAt'] = $now;
         }
     }
@@ -3316,7 +3739,8 @@ if ($method === 'POST' && $uriPath === '/api/super-admin/staff') {
             120,
             $role === 'super_admin' ? 'Super Administrator' : 'Analytics Faculty'
         );
-        $phone = normalize_bounded_string($body['phoneNumber'] ?? '', 5, 30, 'Not provided');
+        $phone = normalize_phone_number_input($body['phoneNumber'] ?? null, true);
+        assert_unique_phone_number($state, $phone);
 
         $user = [
             'uid' => $uid,
@@ -3442,7 +3866,9 @@ if ($method === 'PUT' && preg_match('#^/api/super-admin/staff/([^/]+)$#', $uriPa
             $updatedProfile['degree'] = normalize_bounded_string($body['title'], 2, 120, $nextRole === 'super_admin' ? 'Super Administrator' : 'Analytics Faculty');
         }
         if (array_key_exists('phoneNumber', $body)) {
-            $updatedProfile['phoneNumber'] = normalize_bounded_string($body['phoneNumber'], 5, 30, $profile['phoneNumber'] ?? 'Not provided');
+            $nextStaffPhone = normalize_phone_number_input($body['phoneNumber'], true);
+            assert_unique_phone_number($state, $nextStaffPhone, $targetUid);
+            $updatedProfile['phoneNumber'] = $nextStaffPhone;
         }
         $updatedProfile['role'] = $nextRole;
         $updatedProfile['internshipStatus'] = $nextStatus;
@@ -3576,6 +4002,9 @@ if ($method === 'POST' && $uriPath === '/api/super-admin/students') {
             ? substr(trim($body['programId']), 0, 120)
             : DEFAULT_PROGRAM_ID;
 
+        $stuPhone = normalize_phone_number_input($body['phoneNumber'] ?? null, true);
+        assert_unique_phone_number($state, $stuPhone);
+
         $user = [
             'uid' => $uid,
             'email' => $email,
@@ -3589,7 +4018,7 @@ if ($method === 'POST' && $uriPath === '/api/super-admin/students') {
             'uid' => $uid,
             'fullName' => normalize_bounded_string($body['fullName'] ?? '', 2, 120, 'Intern Candidate'),
             'email' => $email,
-            'phoneNumber' => normalize_bounded_string($body['phoneNumber'] ?? '', 5, 30, 'Not provided'),
+            'phoneNumber' => $stuPhone,
             'collegeName' => normalize_bounded_string($body['collegeName'] ?? '', 2, 160, 'Partner University'),
             'degree' => normalize_bounded_string($body['degree'] ?? '', 2, 120, 'B.Tech / B.Sc'),
             'graduationYear' => $graduationYear,
@@ -3685,14 +4114,18 @@ if ($method === 'PUT' && preg_match('#^/api/super-admin/students/([^/]+)$#', $ur
             $assignedFacultyName = $resolved['fullName'] ?? null;
         }
 
+        $nextPhone = $profile['phoneNumber'] ?? 'Not provided';
+        if (array_key_exists('phoneNumber', $body)) {
+            $nextPhone = normalize_phone_number_input($body['phoneNumber'], true);
+            assert_unique_phone_number($state, $nextPhone, $targetUid);
+        }
+
         $nextProfile = $profile;
         $nextProfile['fullName'] = array_key_exists('fullName', $body)
             ? normalize_bounded_string($body['fullName'], 2, 120, $profile['fullName'] ?? 'Intern Candidate')
             : ($profile['fullName'] ?? 'Intern Candidate');
         $nextProfile['email'] = $nextEmail;
-        $nextProfile['phoneNumber'] = array_key_exists('phoneNumber', $body)
-            ? normalize_bounded_string($body['phoneNumber'], 5, 30, 'Not provided')
-            : ($profile['phoneNumber'] ?? 'Not provided');
+        $nextProfile['phoneNumber'] = $nextPhone;
         $nextProfile['collegeName'] = array_key_exists('collegeName', $body)
             ? normalize_bounded_string($body['collegeName'], 2, 160, $profile['collegeName'] ?? 'Partner University')
             : ($profile['collegeName'] ?? 'Partner University');
@@ -3791,6 +4224,7 @@ if ($method === 'GET' && $uriPath === '/api/super-admin/credentials') {
         });
 
         $requests = is_array($state['passwordResetRequests'] ?? null) ? $state['passwordResetRequests'] : [];
+        $requests = array_map('sanitize_reset_request', $requests);
         usort($requests, fn($a, $b) => strcmp((string)($b['requestedAt'] ?? ''), (string)($a['requestedAt'] ?? '')));
 
         return [
@@ -3903,6 +4337,7 @@ if ($method === 'POST' && preg_match('#^/api/super-admin/accounts/([^/]+)/regene
         $newPassword = generate_readable_password(12);
         $state['users'][$uIdx]['passwordHash'] = password_hash($newPassword, PASSWORD_DEFAULT);
         $state['users'][$uIdx]['encryptedPassword'] = encrypt_credential_password($newPassword);
+        clear_recovery_failures($state, ["uid:{$targetUid}", 'email:' . ($state['users'][$uIdx]['email'] ?? '')], $uIdx);
         mark_user_reset_requests_completed($state, $targetUid);
         $changed = true;
         return [
@@ -3938,6 +4373,7 @@ if ($method === 'PUT' && preg_match('#^/api/super-admin/accounts/([^/]+)/passwor
         }
         $state['users'][$uIdx]['passwordHash'] = password_hash($newPassword, PASSWORD_DEFAULT);
         $state['users'][$uIdx]['encryptedPassword'] = encrypt_credential_password($newPassword);
+        clear_recovery_failures($state, ["uid:{$targetUid}", 'email:' . ($user['email'] ?? '')], $uIdx);
         mark_user_reset_requests_completed($state, $targetUid);
         $changed = true;
         return [
@@ -3950,7 +4386,7 @@ if ($method === 'PUT' && preg_match('#^/api/super-admin/accounts/([^/]+)/passwor
 
 if ($method === 'POST' && preg_match('#^/api/super-admin/password-resets/([^/]+)/issue-code$#', $uriPath, $m)) {
     $requestId = urldecode($m[1]);
-    $resetRequest = with_db(function (array &$state, bool &$changed) use ($requestId) {
+    $outcome = with_db(function (array &$state, bool &$changed) use ($requestId) {
         $auth = require_auth_user($state, $changed);
         require_super_admin_user($auth);
         if (!isset($state['passwordResetRequests']) || !is_array($state['passwordResetRequests'])) {
@@ -3969,24 +4405,29 @@ if ($method === 'POST' && preg_match('#^/api/super-admin/password-resets/([^/]+)
         $code = generate_reset_code();
         $expiresAt = gmdate('Y-m-d\TH:i:s.000\Z', time() + 30 * 60);
         $state['passwordResetRequests'][$idx]['status'] = 'Code Issued';
-        $state['passwordResetRequests'][$idx]['resetCode'] = $code;
+        $state['passwordResetRequests'][$idx]['resetCodeHash'] = password_hash($code, PASSWORD_DEFAULT);
+        unset($state['passwordResetRequests'][$idx]['resetCode']);
         $state['passwordResetRequests'][$idx]['expiresAt'] = $expiresAt;
         $changed = true;
-        return $state['passwordResetRequests'][$idx];
+        return [
+            'resetRequest' => sanitize_reset_request($state['passwordResetRequests'][$idx]),
+            'issuedCode' => $code,
+        ];
     }, true);
 
-    if (is_array($resetRequest) && !empty($resetRequest['email']) && !empty($resetRequest['resetCode'])) {
-        $rRole = (string)($resetRequest['role'] ?? 'student');
+    $rr = $outcome['resetRequest'] ?? [];
+    if (is_array($rr) && !empty($rr['email']) && !empty($outcome['issuedCode'])) {
+        $rRole = (string)($rr['role'] ?? 'student');
         $rLabel = $rRole === 'super_admin' ? 'Super Admin' : ($rRole === 'admin' ? 'Faculty / Admin' : 'Student');
         @send_password_reset_code_email(
-            (string)$resetRequest['email'],
-            (string)($resetRequest['fullName'] ?? 'Portal User'),
-            (string)$resetRequest['resetCode'],
+            (string)$rr['email'],
+            (string)($rr['fullName'] ?? 'Portal User'),
+            (string)$outcome['issuedCode'],
             $rLabel
         );
     }
 
-    send_json(200, ['resetRequest' => $resetRequest]);
+    send_json(200, $outcome);
 }
 
 if ($method === 'DELETE' && preg_match('#^/api/super-admin/password-resets/([^/]+)$#', $uriPath, $m)) {
